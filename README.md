@@ -1,7 +1,12 @@
 # ESG Supplier Data Quality & Gap Analysis Agent (POC)
 
-A decision-support proof of concept. A buyer ("BuyerCo") asks SME suppliers for FY2024 sustainability data. The
+A decision-support proof of concept. A buyer ("BuyerCo") asks SME suppliers for sustainability data. The
 agent checks what each supplier sends against a VSME-based request. It does **not** certify compliance.
+
+The analyst gives every request detail in the chat (supplier, reporting period, headcount, vehicles, contact
+email); the agent asks for whatever is missing and never suggests values. Periods can be relative ("current
+financial year" resolves against today's date; a year that isn't over yet needs confirmation). Refreshing the
+page starts a new request. To try it, upload files from `sample_docs/<supplier>/` (they cover FY2024).
 
 Gemma 4 31B (via OpenRouter) reads documents and writes text. Python decides everything else.
 
@@ -29,6 +34,19 @@ Environment flags:
 
 - `DEMO_OFFLINE=1` replays cached Gemma responses only and makes no network calls.
 - `DEMO_FIXTURE=1` replays fixture extractions for the Shannon documents, for UI testing without a key.
+- `ESG_TODAY=YYYY-MM-DD` fixes "today" for resolving relative periods (tests, reproducible runs).
+
+## Next.js frontend (optional)
+
+`web/` is a Next.js + shadcn/ui frontend built with [beUI](https://beui.dev) components. It talks to `server.py`,
+a thin FastAPI layer over the same orchestrator, so every rule and decision still runs in `esg_agent.py`.
+
+```bash
+.venv/bin/uvicorn server:app --port 8000      # API (reads .env like the Streamlit app)
+cd web && npm install && npm run dev          # http://localhost:3000
+```
+
+Set `NEXT_PUBLIC_API_URL` if the API isn't on `http://localhost:8000`.
 
 ## Architecture
 
