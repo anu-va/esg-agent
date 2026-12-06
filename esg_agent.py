@@ -73,7 +73,7 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
@@ -101,8 +101,14 @@ GEMMA_PROVIDERS = [p.strip() for p in os.getenv("GEMMA_PROVIDERS", "deepinfra/fp
 
 SEED = 42                 # fixed seed + temperature 0 -> repeatable Gemma output
 MAX_RETRIES = 2           # extra attempts when Gemma returns invalid JSON
-REPORTING_YEAR = 2024     # the sample request covers FY2024 (calendar year)
-PERIOD_LABEL = "FY2024 (1 Jan – 31 Dec 2024)"
+# BuyerCo's financial year is the calendar year (FY2026 = 1 Jan – 31 Dec 2026). The analyst chooses the
+# period for each request; "current financial year" is resolved against today's date (ESG_TODAY=YYYY-MM-DD
+# overrides it for tests and reproducible runs).
+
+
+def today() -> date:
+    override = os.getenv("ESG_TODAY")
+    return date.fromisoformat(override) if override else date.today()
 
 CACHE_DIR = BASE_DIR / ".cache" / "llm"
 SAMPLE_DIR = BASE_DIR / "sample_docs"
@@ -140,13 +146,13 @@ CATALOGUE: dict[str, DataPoint] = {dp.id: dp for dp in [
                    "'Reporting period: Jan-Dec 2024', 'our reporting year runs from 1 April 2023 to 31 March "
                    "2024'). A year column or a date next to a single figure is NOT a reporting period. "
                    "raw_value = the period text as written.",
-        guidance="BuyerCo needs data for the calendar year 2024 (1 Jan – 31 Dec 2024). If your "
+        guidance="BuyerCo needs data for the reporting period named in the request. If your "
                  "financial year is different, say so; figures for another period will be flagged."),
     DataPoint(
         id="B8_HEADCOUNT", label="Number of employees", vsme_ref="VSME B8", dimension="count",
         canonical_unit="employees", valid_range=(1, 1_000_000),
         definition="Number of employees (headcount, average or year-end).",
-        guidance="Headcount is the number of employees (average or at year end) for 2024. It is "
+        guidance="Headcount is the number of employees (average or at year end) for the reporting period. It is "
                  "usually in your HR or payroll summary."),
     DataPoint(
         id="B3_ELECTRICITY", label="Electricity consumption", vsme_ref="VSME B3", dimension="energy",
@@ -178,7 +184,7 @@ CATALOGUE: dict[str, DataPoint] = {dp.id: dp for dp in [
         id="B6_WATER", label="Water withdrawal", vsme_ref="VSME B6", dimension="volume",
         canonical_unit="m³", valid_range=(0, 1e9),
         definition="Total water withdrawal or consumption in the period.",
-        guidance="Water withdrawal is the total water you took in during 2024, in cubic metres. It "
+        guidance="Water withdrawal is the total water you took in during the reporting period, in cubic metres. It "
                  "is usually on your water utility bills or a sub-meter reading. If you are not "
                  "metered, an estimate is acceptable if you describe the method, for example meter "
                  "readings for part of the year scaled to 12 months, or floor area times a typical "
@@ -188,19 +194,19 @@ CATALOGUE: dict[str, DataPoint] = {dp.id: dp for dp in [
         canonical_unit="t", valid_range=(0, 1e8),
         definition="Total waste generated in the period.",
         guidance="Total waste is usually in your waste contractor's annual report (weighbridge "
-                 "records). Make sure the report covers 2024, not an earlier year."),
+                 "records). Make sure the report covers the reporting period, not an earlier year."),
     DataPoint(
         id="B9_ACCIDENTS", label="Recordable work accidents", vsme_ref="VSME B9", dimension="count",
         canonical_unit="count", valid_range=(0, 100_000),
         definition="Number of recordable work-related accidents.",
-        guidance="Recordable work-related accidents for 2024 come from your accident or safety log. "
+        guidance="Recordable work-related accidents for the reporting period come from your accident or safety log. "
                  "If two documents disagree, tell the assistant which figure is correct."),
     DataPoint(
         id="B11_CONVICTIONS", label="Corruption or bribery convictions", vsme_ref="VSME B11",
         dimension="count", canonical_unit="count", valid_range=(0, 10_000),
         definition="Number of convictions (and fines) for corruption or bribery. Use 0 if the "
                    "document states there were none.",
-        guidance="Report the number of convictions for corruption or bribery in 2024. If there were "
+        guidance="Report the number of convictions for corruption or bribery in the reporting period. If there were "
                  "none, 0 is the answer; a policy or legal register stating that is enough."),
     DataPoint(
         id="X_SCOPE3", label="Scope 3 GHG emissions", vsme_ref="Beyond VSME", dimension="mass_co2e",
@@ -216,15 +222,14 @@ DP_ID = Literal[  # closed list used in the Gemma JSON schemas
     "B1_PERIOD", "B8_HEADCOUNT", "B3_ELECTRICITY", "B3_RENEWABLE_PCT", "B3_SCOPE1", "B3_SCOPE2_LB",
     "B6_WATER", "B7_WASTE", "B9_ACCIDENTS", "B11_CONVICTIONS", "X_SCOPE3"]
 
-# Fictional supplier master data (stands in for BuyerCo's procurement system).
-SUPPLIER_MASTER: dict[str, dict[str, Any]] = {
-    "shannon": {"name": "Shannon Packaging Ltd", "sector": "Packaging manufacturing",
-                "headcount_on_file": 142, "contact": "ops@shannon-packaging.example"},
-    "corrib": {"name": "Corrib Components Ltd", "sector": "Precision engineering",
-               "headcount_on_file": 80, "contact": "esg@corrib-components.example"},
-    "liffey": {"name": "Liffey Logistics Ltd", "sector": "Road freight and warehousing",
-               "headcount_on_file": 1350, "contact": "sustainability@liffey-logistics.example"},
+# Test fixtures ONLY: the fictional suppliers behind sample_docs/, used by --selftest and --eval. The live
+# tool never reads this; the analyst gives every request detail (supplier, period, headcount, contact).
+SAMPLE_SUPPLIERS: dict[str, dict[str, Any]] = {
+    "shannon": {"name": "Shannon Packaging Ltd", "headcount": 142, "contact": "ops@shannon-packaging.example"},
+    "corrib": {"name": "Corrib Components Ltd", "headcount": 80, "contact": "esg@corrib-components.example"},
+    "liffey": {"name": "Liffey Logistics Ltd", "headcount": 1350, "contact": "sustainability@liffey-logistics.example"},
 }
+SAMPLE_PERIOD = ("FY2024 (1 Jan – 31 Dec 2024)", "2024-01-01", "2024-12-31")   # what the sample documents cover
 
 # Finding rules: (severity, can the supplier fix it at upload time?, analyst options)
 # Rules the supplier cannot fix are judgement calls and always go to the analyst.
@@ -265,9 +270,13 @@ class Stage(str, Enum):
 
 
 class Request(BaseModel):
-    supplier_key: Optional[str] = None
+    supplier_key: Optional[str] = None      # slug of the name, used for export file names
     supplier_name: Optional[str] = None
-    period: Optional[str] = None
+    period: Optional[str] = None            # display label, e.g. "FY2025 (1 Jan – 31 Dec 2025)"
+    period_start: Optional[str] = None      # ISO dates, resolved by Python
+    period_end: Optional[str] = None
+    # A period that needs the analyst's confirmation first (e.g. a year that hasn't ended yet).
+    pending_period: Optional[dict[str, str]] = None
     headcount: Optional[int] = None
     vehicles: Optional[str] = None          # "Yes" | "No" | "Not sure"
     contact: Optional[str] = None
@@ -471,12 +480,24 @@ def years_in(text: str) -> set[int]:
     return {int(y) for y in re.findall(r"\b(20\d{2})\b", text)}
 
 
-def check_period(period_text: str, quote: str) -> Optional[bool]:
-    """True = clearly FY2024, False = clearly another period, None = not stated."""
-    years = years_in(period_text) or years_in(quote)
-    if not years:
+def check_period(period_text: str, quote: str, years: set[int] | frozenset[int]) -> Optional[bool]:
+    """Does a value's stated period match the requested one (`years` = the years it spans)?
+    True = clearly the requested period, False = clearly another one, None = not stated / can't tell."""
+    found = years_in(period_text) or years_in(quote)
+    if not found or not years:
         return None
-    return years == {REPORTING_YEAR}
+    if found == set(years):
+        return True
+    if found < set(years):      # e.g. "2025" for a period Apr 2025 – Mar 2026: part of it, can't tell
+        return None
+    return False
+
+
+def period_years(req: Request) -> frozenset[int]:
+    """The calendar years the requested reporting period touches (empty until the analyst sets it)."""
+    if not (req.period_start and req.period_end):
+        return frozenset()
+    return frozenset(range(int(req.period_start[:4]), int(req.period_end[:4]) + 1))
 
 
 def check_range(dp: DataPoint, value: float) -> bool:
@@ -518,17 +539,99 @@ def safety_scan(text: str) -> Optional[str]:
     return None
 
 
-def lookup_supplier(text: str) -> Optional[str]:
-    low = text.lower()
-    for key, s in SUPPLIER_MASTER.items():
-        if key in low or s["name"].lower() in low:
-            return key
+NOT_A_NAME = {"yes", "no", "ok", "okay", "hi", "hello", "help", "not sure", "none", "n/a", "unknown", "idk"}
+
+
+def validate_supplier_name(text: str) -> Optional[str]:
+    """A plausible company name as the analyst typed it. There is no supplier master to look it up in, so
+    Python only rejects things that clearly aren't a name (an email, a question, a whole sentence)."""
+    name = re.sub(r"\s+", " ", text).strip(" .,:;\"'")
+    name = re.sub(r"^(the )?(.+?) (supplier|suppliers|company)$", r"\2", name, flags=re.I)   # "shannon supplier"
+    if not (2 <= len(name) <= 80) or not re.search(r"[A-Za-z]", name):
+        return None
+    if "@" in name or "?" in name or len(name.split()) > 8 or name.lower() in NOT_A_NAME:
+        return None
+    return name
+
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "supplier"
+
+
+# ---- reporting period: words -> PeriodSpec (regex or Gemma) -> dates (Python) ----
+
+class PeriodSpec(BaseModel):
+    """A reporting period as the analyst described it, before Python turns it into dates."""
+    kind: Literal["year", "relative", "range", "unclear"]
+    year: int = Field(description="For kind=year: the year (FY2025, CY2025 or 2025 -> 2025); otherwise 0")
+    relative: Literal["current", "previous", "none"] = Field(
+        description="For kind=relative: 'current' (this/current year) or 'previous' (last/previous year)")
+    start: str = Field(description="For kind=range: first month as YYYY-MM, otherwise ''")
+    end: str = Field(description="For kind=range: last month as YYYY-MM, otherwise ''")
+
+
+MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                                      "nov", "dec"], start=1)}
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+PERIOD_RANGE = re.compile(rf"(?:\d{{1,2}}(?:st|nd|rd|th)?\s+)?{_MON},?\s+(20\d{{2}})\s*(?:-|to|until|through)\s*"
+                          rf"(?:\d{{1,2}}(?:st|nd|rd|th)?\s+)?{_MON},?\s+(20\d{{2}})")
+RELATIVE_CURRENT = re.compile(r"\b(current|this|present|ongoing)\b.{0,25}\b(year|fy|period)\b|\bytd\b")
+RELATIVE_PREVIOUS = re.compile(r"\b(last|previous|prior|past)\b.{0,25}\b(year|fy|period)\b")
+
+
+def parse_period_text(text: str) -> Optional[PeriodSpec]:
+    """Deterministic reading of the common ways to name a period. None = leave it to Gemma."""
+    low = normalise_text(text)
+    spec = dict(kind="unclear", year=0, relative="none", start="", end="")
+    if m := PERIOD_RANGE.search(low):
+        return PeriodSpec(**{**spec, "kind": "range", "start": f"{m.group(2)}-{MONTHS[m.group(1)]:02d}",
+                             "end": f"{m.group(4)}-{MONTHS[m.group(3)]:02d}"})
+    if re.search(r"\b20\d{2}\s*[/-]\s*(\d{2}|20\d{2})\b", low):   # "2025/26": which months? ask
+        return PeriodSpec(**spec)
+    years = ({int(y) for y in re.findall(r"(?<!\d)(20\d{2})(?!\d)", low)}       # 2025, FY2025, CY2025
+             | {2000 + int(y) for y in re.findall(r"\bfy\s*'?(\d{2})\b", low)})     # FY25
+    if len(years) == 1:
+        return PeriodSpec(**{**spec, "kind": "year", "year": years.pop()})
+    if len(years) > 1:
+        return PeriodSpec(**spec)
+    if RELATIVE_PREVIOUS.search(low):
+        return PeriodSpec(**{**spec, "kind": "relative", "relative": "previous"})
+    if RELATIVE_CURRENT.search(low):
+        return PeriodSpec(**{**spec, "kind": "relative", "relative": "current"})
     return None
 
 
-def validate_period(text: str) -> Optional[str]:
-    low = text.lower()
-    return PERIOD_LABEL if ("2024" in low or "fy24" in low) else None
+def _day(d: date) -> str:
+    return f"{d.day} {d:%b %Y}"
+
+
+def resolve_period(spec: PeriodSpec, now: date) -> tuple[Optional[dict[str, str]], str]:
+    """Turn a PeriodSpec into dates. Returns (period, problem); problem is '' when the period can be used,
+    else 'unclear' | 'future' | 'incomplete' (not over yet) | 'length' (not 12 months)."""
+    import calendar
+    if spec.kind == "relative" and spec.relative != "none":
+        spec = spec.model_copy(update={"kind": "year",
+                                       "year": now.year if spec.relative == "current" else now.year - 1})
+    if spec.kind == "year" and 2000 <= spec.year <= 2100:
+        start, end = date(spec.year, 1, 1), date(spec.year, 12, 31)
+        label = f"FY{spec.year} ({_day(start)[:-5]} – {_day(end)})"
+    elif spec.kind == "range" and re.fullmatch(r"20\d{2}-\d{2}", spec.start) and re.fullmatch(r"20\d{2}-\d{2}", spec.end):
+        (sy, sm), (ey, em) = (map(int, spec.start.split("-")), map(int, spec.end.split("-")))
+        if not (1 <= sm <= 12 and 1 <= em <= 12):
+            return None, "unclear"
+        start, end = date(sy, sm, 1), date(ey, em, calendar.monthrange(ey, em)[1])
+        label = f"{_day(start)} – {_day(end)}"
+    else:
+        return None, "unclear"
+    period = {"label": label, "start": start.isoformat(), "end": end.isoformat()}
+    months = (end.year - start.year) * 12 + end.month - start.month + 1
+    if months != 12:
+        return period, "length"
+    if start > now:
+        return period, "future"
+    if end >= now:
+        return period, "incomplete"
+    return period, ""
 
 
 def validate_headcount(text: str) -> Optional[int]:
@@ -544,6 +647,11 @@ def parse_vehicles(text: str) -> Optional[str]:
         return "Yes"
     if re.match(r"^(no|n|nope|they don'?t|none)\b", low):
         return "No"
+    # "they have a few vans", "gas boiler on site": a named vehicle or fuel source with no negation
+    if (re.search(r"\b(vans?|trucks?|lorr(y|ies)|fleet|cars?|vehicles?|forklifts?|boilers?|generators?|furnaces?|"
+                  r"burns?|burning|fuel|diesel|petrol|lpg)\b", low)
+            and not re.search(r"\b(no|not|don'?t|doesn'?t|never|without)\b", low)):
+        return "Yes"
     return None
 
 
@@ -587,8 +695,10 @@ CALC_WORDS = re.compile(r"\b(calculat\w*|factor|multipl\w*|times|x)\b")
 
 
 def make_value(dp_id: str, raw_value: str, raw_unit: str, period_text: str, evidence: str,
-               method: str, quote: str, source_doc: str, page: str, origin: str) -> Value:
-    """Build a Value: re-parse the number, convert the unit, check the period. All Python."""
+               method: str, quote: str, source_doc: str, page: str, origin: str,
+               years: set[int] | frozenset[int] = frozenset()) -> Value:
+    """Build a Value: re-parse the number, convert the unit, check the period against the requested
+    `years` (see period_years). All Python."""
     dp = CATALOGUE[dp_id]
     v = Value(dp=dp_id, raw_value=raw_value.strip(), raw_unit=raw_unit.strip(), period_text=period_text,
               evidence=evidence, method=method.strip(), quote=quote, source_doc=source_doc, page=page,
@@ -597,7 +707,7 @@ def make_value(dp_id: str, raw_value: str, raw_unit: str, period_text: str, evid
     if ESTIMATE_WORDS.search(normalise_text(raw_value + " " + raw_unit)) and v.evidence != "calculated":
         v.evidence = "estimated"
     if dp.dimension == "period":
-        v.period_ok = check_period(raw_value, raw_value)
+        v.period_ok = check_period(raw_value, raw_value, years)
         return v
     v.number, v.parse_issue = parse_number(raw_value, integer=dp.dimension == "count")
     if v.number is not None:
@@ -606,7 +716,7 @@ def make_value(dp_id: str, raw_value: str, raw_unit: str, period_text: str, evid
             m = re.search(r"\d[\d,.]*\s*([A-Za-z%³][A-Za-z0-9%³ /]*)\s*$", raw_value)
             unit_text = m.group(1) if m else ""
         v.value, v.unit_error = normalise_unit(dp, v.number, unit_text)
-    v.period_ok = check_period(period_text, quote)
+    v.period_ok = check_period(period_text, quote, years)
     return v
 
 
@@ -684,7 +794,7 @@ def detect_findings(case: Case) -> list[Finding]:
         if dp.dimension == "period":
             if v.period_ok is False:
                 add("PERIOD_MISMATCH", dp_id, f"The supplier's reporting period is “{v.raw_value}”, "
-                    f"not {PERIOD_LABEL}.", dp=dp_id, quote=v.quote, source=src)
+                    f"not {req.period}.", dp=dp_id, quote=v.quote, source=src)
             continue
         if v.parse_issue:
             why = "a range, not a single figure" if v.parse_issue == "range" else "not a number"
@@ -704,7 +814,7 @@ def detect_findings(case: Case) -> list[Finding]:
         if v.period_ok is False:
             add("PERIOD_MISMATCH", dp_id, f"{dp.label} ({display_value(v)}) refers to "
                 f"{', '.join(str(y) for y in sorted(years_in(v.period_text) or years_in(v.quote)))}, "
-                f"not {REPORTING_YEAR}.", dp=dp_id, quote=v.quote, source=src)
+                f"not {req.period}.", dp=dp_id, quote=v.quote, source=src)
         if v.evidence == "estimated":
             if v.method:
                 add("ESTIMATE_WITH_METHOD", dp_id, f"{dp.label} ({display_value(v)}) is an estimate. "
@@ -794,12 +904,12 @@ def merge_findings(case: Case) -> None:
     case.findings = merged
 
 
-def verify_question(question: str, dp: Optional[DataPoint]) -> bool:
-    """Safeguard 7: a generated follow-up must keep the data point, unit and period."""
+def verify_question(question: str, dp: Optional[DataPoint], years: set[int] | frozenset[int]) -> bool:
+    """Safeguard 7: a generated follow-up must keep the data point, unit and period (`years`)."""
     q = normalise_text(question)
     if not q.endswith("?") and "please" not in q:
         return False
-    if "2024" not in q:
+    if years and not any(str(y) in q for y in years):
         return False
     if dp is None:
         return True
@@ -812,27 +922,29 @@ def verify_question(question: str, dp: Optional[DataPoint]) -> bool:
     return True
 
 
-def template_question(f: Finding) -> str:
-    """Deterministic fallback wording for every rule."""
+def template_question(f: Finding, period: str) -> str:
+    """Deterministic fallback wording for every rule. `period` is the request's label, e.g.
+    "FY2025 (1 Jan – 31 Dec 2025)"; the short form drops the bracketed dates."""
+    full, short = period, period.split(" (")[0]
     dp = CATALOGUE.get(f.dp or "")
     label = dp.label if dp else "this item"
     unit = f" in {dp.canonical_unit}" if dp and dp.dimension not in ("count", "period") else ""
     base = {
-        "MISSING_REQUIRED": f"Please provide your {label} for FY2024 (1 Jan – 31 Dec 2024){unit}, with a supporting document if you have one.",
-        "INVALID_VALUE": f"Please provide a single figure for your {label} for FY2024{unit}.",
-        "UNIT_UNKNOWN": f"Please confirm the unit of your {label} for FY2024{unit}.",
-        "OUT_OF_RANGE": f"Please check and confirm your {label} for FY2024{unit}; the figure provided is outside the valid range.",
-        "PERIOD_MISMATCH": f"Please provide your {label} for FY2024 (1 Jan – 31 Dec 2024){unit}; the figure provided covers a different period.",
-        "UNSUPPORTED_ESTIMATE": f"Please share how your {label} for FY2024{unit} was calculated, or attach a supporting document.",
-        "ESTIMATE_WITH_METHOD": f"Please confirm the estimation method and any supporting records for your {label} for FY2024{unit}.",
-        "INCONSISTENT": f"Please confirm the correct {label} for FY2024{unit}; your documents disagree.",
-        "VALUE_CHANGED_AFTER_FLAG": f"Please explain why your {label} for FY2024{unit} changed and attach the supporting calculation.",
-        "HEADCOUNT_MISMATCH": "Please confirm your average number of employees for FY2024.",
-        "UNREADABLE_DOCUMENT": f"Please re-send {f.target} as a text-based PDF or spreadsheet for FY2024.",
-        "OCR_LOW_CONFIDENCE": f"Please confirm your {label} for FY2024{unit}; we read it from a scanned page and "
+        "MISSING_REQUIRED": f"Please provide your {label} for {full}{unit}, with a supporting document if you have one.",
+        "INVALID_VALUE": f"Please provide a single figure for your {label} for {short}{unit}.",
+        "UNIT_UNKNOWN": f"Please confirm the unit of your {label} for {short}{unit}.",
+        "OUT_OF_RANGE": f"Please check and confirm your {label} for {short}{unit}; the figure provided is outside the valid range.",
+        "PERIOD_MISMATCH": f"Please provide your {label} for {full}{unit}; the figure provided covers a different period.",
+        "UNSUPPORTED_ESTIMATE": f"Please share how your {label} for {short}{unit} was calculated, or attach a supporting document.",
+        "ESTIMATE_WITH_METHOD": f"Please confirm the estimation method and any supporting records for your {label} for {short}{unit}.",
+        "INCONSISTENT": f"Please confirm the correct {label} for {short}{unit}; your documents disagree.",
+        "VALUE_CHANGED_AFTER_FLAG": f"Please explain why your {label} for {short}{unit} changed and attach the supporting calculation.",
+        "HEADCOUNT_MISMATCH": f"Please confirm your average number of employees for {short}.",
+        "UNREADABLE_DOCUMENT": f"Please re-send {f.target} as a text-based PDF or spreadsheet for {short}.",
+        "OCR_LOW_CONFIDENCE": f"Please confirm your {label} for {short}{unit}; we read it from a scanned page and "
                               "want to be sure the figure is correct.",
     }
-    return base.get(f.rule, f"Please clarify your {label} for FY2024{unit}.")
+    return base.get(f.rule, f"Please clarify your {label} for {short}{unit}.")
 
 
 # =============================================================================
@@ -1140,13 +1252,22 @@ class Extractor:
 # ---- Analyst Agent ---------------------------------------------------------
 
 REQUEST_FIELDS = ["supplier", "period", "headcount", "vehicles", "contact"]
+HISTORY_TURNS = 8   # how many earlier chat messages the agents see (their conversation memory)
+
+
+class RequestFields(BaseModel):
+    """Every request field the analyst has stated, copied verbatim; '' when not stated."""
+    supplier: str = Field(description="The supplier company's name only, e.g. without the word 'supplier'")
+    period: str = Field(description="The reporting period in the analyst's words")
+    headcount: str = Field(description="The number of employees as written")
+    vehicles: str = Field(description="What the analyst said about own vehicles / burning fuel on site")
+    contact: str = Field(description="The email address")
 
 
 class AnalystAction(BaseModel):
-    action: Literal["provide_field", "confirm_send", "start_over", "explain_finding", "value_history",
+    action: Literal["provide_fields", "confirm_send", "start_over", "explain_finding", "value_history",
                     "list_fixed", "help"]
-    field: Literal["supplier", "period", "headcount", "vehicles", "contact", "none"]
-    value: str = Field(description="Copied verbatim from the analyst's message, '' if none")
+    fields: RequestFields
     target: str = Field(description="Finding id or data point id the question is about, '' if none")
 
 
@@ -1155,47 +1276,71 @@ data-request tool. You never decide anything yourself; Python validates every ac
 
 Current stage: {stage}
 The tool is currently asking for: {expected}
-Request fields: supplier (company name), period (reporting period), headcount (whole number of employees),
-vehicles (whether the supplier runs its own vehicles or burns fuel on site: yes/no/not sure),
-contact (email address).
+Already saved: {saved}
+Request fields: supplier (the supplier company's name), period (reporting period, in the analyst's words),
+headcount (whole number of employees), vehicles (whether the supplier runs its own vehicles or burns fuel on
+site), contact (email address).
 Open findings (id: title): {findings}
 Data point ids: {dp_ids}
 
 Rules:
-- If the message answers a request field, use action "provide_field" with that field and copy the answer
-  VERBATIM into "value" (do not normalise, convert or invent it).
+- One message can give several fields at once. Use "provide_fields" and fill EVERY field the analyst states,
+  copying each answer VERBATIM from their words (do not normalise, convert or invent). Leave the rest ''.
+- The earlier conversation is your memory. If the analyst says they already told you something ("I said that
+  before", "see my first message"), copy that field from their earlier message.
 - "confirm_send" only if the analyst clearly asks to send or confirm the request.
 - Questions about a finding -> "explain_finding" with target = the finding id.
 - Questions about how a value changed -> "value_history" with target = the data point id.
 - Questions about what the supplier fixed themselves -> "list_fixed".
-- Anything else -> "help". Unused fields: field "none", value "", target "".
+- Anything else -> "help". Unused: every field '', target ''.
 Return JSON only."""
+
+NO_FIELDS = dict(supplier="", period="", headcount="", vehicles="", contact="")
+
+
+def conversation(case: Case, who: str, turns: int = HISTORY_TURNS) -> str:
+    """The recent chat (excluding the newest message) as plain text: the agents' conversation memory."""
+    msgs = case.chats[who][:-1][-turns:]
+    speaker = {"user": who.capitalize(), "assistant": "Agent"}
+    return "\n".join(f"{speaker[m.role]}: {m.content}" for m in msgs) or "(none)"
+
+
+def said_before(case: Case, who: str, value: str) -> bool:
+    """Grounding for memory: the value must appear in one of this user's own earlier messages."""
+    v = normalise_text(value)
+    return bool(v) and any(v in normalise_text(m.content) for m in case.chats[who][:-1] if m.role == "user")
 
 
 class AnalystAgent:
-    VERSION = "analyst-v1"
+    VERSION = "analyst-v3"  # v3: several fields per message + conversation memory
 
     def __init__(self, llm: GemmaClient):
         self.llm = llm
 
     def interpret(self, case: Case, message: str, expected: str) -> tuple[AnalystAction, list[str]]:
+        r = case.request
         findings = "; ".join(f"{f.id}: {f.title}" for f in case.findings if f.status in ACTIVE) or "none"
-        system = ANALYST_PROMPT_V1.format(stage=case.stage.value, expected=expected, findings=findings,
-                                          dp_ids=", ".join(DATAPOINT_IDS))
-        action, trace = self.llm.complete("analyst", self.VERSION, system, message, AnalystAction, max_tokens=300)
+        saved = "; ".join(f"{k}={v}" for k, v in [("supplier", r.supplier_name), ("period", r.period),
+                                                  ("headcount", r.headcount), ("vehicles", r.vehicles),
+                                                  ("contact", r.contact)] if v is not None) or "nothing yet"
+        system = ANALYST_PROMPT_V1.format(stage=case.stage.value, expected=expected, saved=saved,
+                                          findings=findings, dp_ids=", ".join(DATAPOINT_IDS))
+        user = f"Earlier conversation (oldest first):\n{conversation(case, 'analyst')}\n\nNew message: {message}"
+        action, trace = self.llm.complete("analyst", self.VERSION, system, user, AnalystAction, max_tokens=400)
         steps = [trace.line()]
         if action is None:   # deterministic fallback: treat the message as an answer to the open question
             steps.append("PYTHON fallback · treat message as answer to the current question")
             if case.stage == Stage.DRAFT and expected in REQUEST_FIELDS:
-                return AnalystAction(action="provide_field", field=expected, value=message, target=""), steps
-            low = message.lower()
-            if "fix" in low:
-                return AnalystAction(action="list_fixed", field="none", value="", target=""), steps
-            return AnalystAction(action="help", field="none", value="", target=""), steps
-        # Grounding: a field value must come from the analyst's own words.
-        if action.action == "provide_field" and normalise_text(action.value) not in normalise_text(message):
-            steps.append("PYTHON ground · value not in message → using the message itself")
-            action.value = message
+                return AnalystAction(action="provide_fields", fields=RequestFields(**{**NO_FIELDS, expected: message}),
+                                     target=""), steps
+            action_name = "list_fixed" if "fix" in message.lower() else "help"
+            return AnalystAction(action=action_name, fields=RequestFields(**NO_FIELDS), target=""), steps
+        # Grounding: every field value must be the analyst's own words, now or in an earlier message.
+        for name in REQUEST_FIELDS:
+            v = getattr(action.fields, name).strip()
+            if v and normalise_text(v) not in normalise_text(message) and not said_before(case, "analyst", v):
+                steps.append(f"PYTHON ground · {name}={v!r} not in the analyst's messages → dropped")
+                setattr(action.fields, name, "")
         return action, steps
 
 
@@ -1214,8 +1359,8 @@ class SupplierAction(BaseModel):
     method: str = Field(description="Estimation method stated in the message, '' if none")
 
 
-SUPPLIER_PROMPT_V1 = """You are the questionnaire assistant for a supplier answering BuyerCo's FY2024
-sustainability data request. Turn the supplier's message into ONE action.
+SUPPLIER_PROMPT_V1 = """You are the questionnaire assistant for a supplier answering BuyerCo's
+sustainability data request for the reporting period {period}. Turn the supplier's message into ONE action.
 
 Items still needing attention: {open_items}
 
@@ -1225,6 +1370,8 @@ Guidance (the ONLY facts you may use):
 Rules:
 - If the supplier states a figure for an item (e.g. "our water use was 3,200 m3"), use "record_value" and
   copy value, unit, period and method VERBATIM from their message.
+- The earlier conversation is your memory: use it to understand follow-ups ("and for waste?", "record the
+  figure I gave you"), copying any figure verbatim from the supplier's own earlier message.
 - If they say they don't have an item, use "not_available".
 - For questions, use "answer_question" and write a short, friendly answer (max 70 words) using ONLY the
   guidance above.
@@ -1243,7 +1390,8 @@ COMPLIANCE_ANSWER = ("I can't assess compliance. I only check that your answers 
 
 
 class SupplierAgent:
-    VERSION = "supplier-v2"  # v2: answer field moved second (avoids early-stop truncation)
+    # v2: answer field second (avoids early-stop truncation); v3: period from the request; v4: conversation memory
+    VERSION = "supplier-v4"
 
     def __init__(self, llm: GemmaClient):
         self.llm = llm
@@ -1256,8 +1404,10 @@ class SupplierAgent:
         open_items = ", ".join(sorted({f"{CATALOGUE[f.dp].label} ({f.dp})" for f in case.findings
                                        if f.status in ("open", "asked") and f.dp})) or "none"
         guidance = "\n".join(f"- {dp.id} {dp.label}: {dp.guidance}" for dp in CATALOGUE.values())
-        system = SUPPLIER_PROMPT_V1.format(open_items=open_items, guidance=guidance)
-        action, trace = self.llm.complete("supplier", self.VERSION, system, message, SupplierAction, max_tokens=500,
+        period = case.request.period or "named in the request"
+        system = SUPPLIER_PROMPT_V1.format(open_items=open_items, guidance=guidance, period=period)
+        user = f"Earlier conversation (oldest first):\n{conversation(case, 'supplier')}\n\nNew message: {message}"
+        action, trace = self.llm.complete("supplier", self.VERSION, system, user, SupplierAction, max_tokens=500,
                                            stream_field="answer")
         steps = [trace.line()]
         if action is None:
@@ -1265,7 +1415,7 @@ class SupplierAgent:
             return SupplierAction(action="help", datapoint_id="none", value="", unit="", period_text="",
                                   method="", answer=""), steps
         if action.action in ("answer_question", "help"):
-            allowed = numbers_in(guidance + " " + message) | {float(REPORTING_YEAR)}
+            allowed = numbers_in(guidance + " " + message + " " + period)
             bad_nums = numbers_in(action.answer) - allowed
             claim = COMPLIANCE_CLAIM.search(action.answer)
             if bad_nums or claim:
@@ -1287,28 +1437,185 @@ class FollowupQuestion(BaseModel):
 
 
 FOLLOWUP_PROMPT_V1 = """Rewrite the template below as one short, polite clarification question to a supplier.
-Keep the data point name, the unit and the period (FY2024 / 2024) exactly. Do not add figures or new requests.
-Return JSON only."""
+Keep the data point name, the unit and the reporting period ({period}) exactly. Do not add figures or new
+requests. Return JSON only."""
 
 
 class FollowupWriter:
-    VERSION = "followup-v1"
+    VERSION = "followup-v2"  # v2: period comes from the request
 
     def __init__(self, llm: GemmaClient):
         self.llm = llm
 
-    def write(self, f: Finding) -> tuple[str, list[str]]:
-        template = template_question(f)
+    def write(self, f: Finding, req: Request) -> tuple[str, list[str]]:
+        period = req.period or ""
+        template = template_question(f, period)
         user = f"Finding: {f.title}: {f.message}\nTemplate: {template}"
-        out, trace = self.llm.complete("followup", self.VERSION, FOLLOWUP_PROMPT_V1, user, FollowupQuestion,
-                                       max_tokens=200)
+        out, trace = self.llm.complete("followup", self.VERSION, FOLLOWUP_PROMPT_V1.format(period=period), user,
+                                       FollowupQuestion, max_tokens=200)
         steps = [trace.line()]
         dp = CATALOGUE.get(f.dp or "")
-        if out and verify_question(out.question, dp) and not (numbers_in(out.question) - numbers_in(template + f.message)):
+        if (out and verify_question(out.question, dp, period_years(req))
+                and not (numbers_in(out.question) - numbers_in(template + f.message))):
             steps.append("PYTHON verify_question · ok")
             return out.question.strip(), steps
         steps.append("PYTHON verify_question · failed or unavailable → template used")
         return template, steps
+
+
+# ---- Period Reader ---------------------------------------------------------
+# Only used when the regex in parse_period_text can't read the analyst's wording. Gemma classifies the
+# wording; it never computes a year. Python resolves "current"/"previous" against today's date.
+
+PERIOD_PROMPT_V1 = """Read which reporting period a procurement analyst means. BuyerCo's financial year (FY) is
+the calendar year.
+- One year or financial year ("FY2025", "calendar 2025", "the 2025 numbers") -> kind "year", year 2025.
+- Relative wording ("this year", "current FY", "last financial year", "the year just finished") -> kind
+  "relative", relative "current" or "previous". Do NOT work out the year yourself.
+- An explicit first and last month ("April 2025 to March 2026") -> kind "range", start "2025-04", end "2026-03".
+- No clear period -> kind "unclear". Never guess.
+Unused fields: year 0, relative "none", start "", end "". Return JSON only."""
+
+
+class PeriodReader:
+    VERSION = "period-v1"
+
+    def __init__(self, llm: GemmaClient):
+        self.llm = llm
+
+    def read(self, text: str) -> tuple[PeriodSpec, list[str]]:
+        unclear = PeriodSpec(kind="unclear", year=0, relative="none", start="", end="")
+        spec = parse_period_text(text)
+        if spec is not None:
+            return spec, [f"PYTHON parse_period({text!r}) → {spec.kind}"]
+        out, trace = self.llm.complete("period", self.VERSION, PERIOD_PROMPT_V1, text, PeriodSpec, max_tokens=120)
+        steps = [trace.line()]
+        if out is None:
+            return unclear, steps + ["PYTHON fallback · period unclear"]
+        # Grounding: any year Gemma reports must be written in the analyst's message.
+        written = {int(y) for y in re.findall(r"(?<!\d)(20\d{2})(?!\d)", text)}
+        used = ({out.year} if out.kind == "year" else
+                {int(x[:4]) for x in (out.start, out.end) if x[:4].isdigit()} if out.kind == "range" else set())
+        if used - written:
+            steps.append(f"PYTHON ground · year(s) {sorted(used - written)} not in the message → unclear")
+            return unclear, steps
+        steps.append(f"PYTHON accept period spec · {out.kind}")
+        return out, steps
+
+
+# ---- Reply Writer ----------------------------------------------------------
+# Python decides WHAT to say (a ReplyPlan: what happened, facts, the one question to ask); Gemma decides
+# HOW to say it, from a short playbook. Python then checks the draft and falls back to fixed wording.
+
+class ReplyPlan(BaseModel):
+    outcome: str                    # what just happened, in plain words (for Gemma, not shown as is)
+    facts: list[str] = Field(default_factory=list)      # the only facts Gemma may state
+    ask: str                        # the one thing to ask next (or the closing instruction)
+    why: str = ""                   # short reason the question matters
+    topic: str                      # supplier | period | period_confirm | headcount | vehicles | contact | ready
+    must_include: list[list[str]] = Field(default_factory=list)   # each inner list: one of these must appear
+    fallback: str                   # deterministic message if Gemma fails twice
+
+
+class AgentReply(BaseModel):
+    reply: str
+
+
+REPLY_PROMPT_V1 = """You are BuyerCo's supplier data agent. You are chatting with a procurement analyst who is
+setting up a sustainability data request to one supplier. Write your next chat message from the brief.
+
+How to write it:
+- First react to the "Outcome" in one short sentence. If something was rejected, say plainly why. If several
+  details were saved, confirm them together. Use the recent conversation for context (e.g. if the analyst says
+  they already told you something, acknowledge it).
+- Then ask the "Next question" in your own words. Ask for exactly one thing, and give the reason in a few
+  words if one is provided.
+- Use ONLY facts written in the brief. Never invent, guess or suggest values: no example company names,
+  numbers, email addresses or dates. Never mention a supplier master, records on file or sample documents.
+- Nothing has been sent. Never say the request was sent or emailed: the analyst sends it with the
+  Confirm & send button.
+- Never claim compliance or give a legal ruling. The value-chain cap is flagged for awareness only.
+- Friendly, plain English, at most 3 short sentences (about 60 words). Use **bold** for the key fact.
+  No headings, lists or emoji.
+Return JSON only."""
+
+TOPIC_WORDS = {
+    "supplier": ("supplier", "company"), "period": ("period", "year", "fy"),
+    "period_confirm": ("fy", "year"), "headcount": ("employee", "headcount", "staff", "people"),
+    "vehicles": ("vehicle", "fuel"), "contact": ("email", "contact", "recipient"),
+    "ready": ("confirm & send", "confirm and send"),
+}
+SENT_CLAIM = re.compile(r"\b(i('ve| have)? (just )?sent|has been sent|was sent|have emailed|i emailed|is on its way)\b")
+DEMO_WORDS = re.compile(r"\b(on file|on record|supplier master|sample documents?|demo)\b")
+EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
+
+
+def check_reply(reply: str, brief: str, plan: ReplyPlan) -> str:
+    """Safeguard: Python's checks on a Gemma-written reply. Returns '' if fine, else the reason."""
+    low = normalise_text(reply)
+    if not low or len(reply) > 700:
+        return "the reply is empty or longer than 700 characters"
+    if extra := numbers_in(reply) - numbers_in(brief):
+        return f"it states numbers not in the brief ({', '.join(f'{n:g}' for n in sorted(extra))})"
+    if extra_mail := {e.strip(".,*_`()").lower() for e in EMAIL_RE.findall(reply)} - {
+            e.strip(".,*_`()").lower() for e in EMAIL_RE.findall(brief)}:
+        return f"it states an email address not in the brief ({', '.join(sorted(extra_mail))})"
+    if m := COMPLIANCE_CLAIM.search(reply):
+        return f"it makes a compliance claim ('{m.group(0)}')"
+    if m := SENT_CLAIM.search(low):
+        return f"it says the request was sent ('{m.group(0)}'), but nothing has been sent"
+    if m := DEMO_WORDS.search(low):
+        return f"it mentions '{m.group(0)}', which doesn't exist in this tool"
+    if not any(w in low for w in TOPIC_WORDS.get(plan.topic, ())):
+        return f"it doesn't ask about the {plan.topic.replace('_', ' ')}"
+    if plan.topic != "ready" and "?" not in reply:
+        return "it doesn't ask a question"
+    for options in plan.must_include:
+        if not any(normalise_text(o) in low for o in options):
+            return f"it leaves out '{options[0]}'"
+    return ""
+
+
+class ReplyWriter:
+    VERSION = "reply-v2"  # v2: sees the recent conversation; confirms several saved details at once
+
+    def __init__(self, llm: GemmaClient):
+        self.llm = llm
+
+    @staticmethod
+    def brief(case: Case, message: str, plan: ReplyPlan) -> str:
+        r = case.request
+        known = "; ".join(f"{k}: {v if v not in (None, '') else '(not given yet)'}" for k, v in [
+            ("supplier", r.supplier_name), ("period", r.period),
+            ("headcount", f"{r.headcount:,}" if r.headcount else None), ("own vehicles/fuel", r.vehicles),
+            ("contact email", r.contact)])
+        facts = "\n".join(f"- {f}" for f in plan.facts) or "- (none)"
+        said = f'"{message}"' if message else "(start of the conversation)"
+        history = conversation(case, "analyst", 6) if message else "(none)"
+        return (f"Recent conversation (oldest first):\n{history}\n\nAnalyst's new message: {said}\n"
+                f"Outcome: {plan.outcome}\nRequest so far: {known}\n"
+                f"Facts you may state:\n{facts}\nNext question: {plan.ask}"
+                + (f"\nReason: {plan.why}" if plan.why else ""))
+
+    def write(self, case: Case, message: str, plan: ReplyPlan) -> tuple[str, list[str]]:
+        brief = self.brief(case, message, plan)
+        user, steps = brief, []
+        for attempt in (1, 2):
+            out, trace = self.llm.complete("reply", self.VERSION + ("" if attempt == 1 else "-retry"),
+                                           REPLY_PROMPT_V1, user, AgentReply, max_tokens=300, stream_field="reply")
+            steps.append(trace.line())
+            if out is None:
+                break
+            why = check_reply(out.reply, brief, plan)
+            if not why:
+                steps.append("PYTHON check_reply · ok")
+                return out.reply.strip(), steps
+            steps.append(f"PYTHON check_reply · rejected: {why}")
+            # One retry with the reason fed back (same pattern as the Extractor's grounding retry).
+            user = (f"{brief}\n\nYour previous draft was rejected because {why}. Draft: \"{out.reply.strip()}\"\n"
+                    "Write it again, following every rule.")
+        steps.append("PYTHON fallback · fixed wording used")
+        return plan.fallback, steps
 
 
 # =============================================================================
@@ -1438,7 +1745,9 @@ def doc_bytes_to_record(name: str, data: bytes) -> DocumentRecord:
     return rec
 
 
-ON_FILE = re.compile(r"\b(on file|on record|in the system|the usual|same (one|contact|email|as before)|default)\b", re.I)
+AFFIRM = re.compile(r"^(yes|y|yeah|yep|ok|okay|sure|correct|confirm(ed)?|keep( it)?|use (it|that)|go ahead|fine|"
+                    r"that'?s (right|fine|correct|ok))\b", re.I)
+CAP_NOTE = "flagged for awareness, not a legal determination"
 
 
 class Orchestrator:
@@ -1450,6 +1759,8 @@ class Orchestrator:
         self.analyst = AnalystAgent(self.llm)
         self.supplier = SupplierAgent(self.llm)
         self.writer = FollowupWriter(self.llm)
+        self.periods = PeriodReader(self.llm)
+        self.replier = ReplyWriter(self.llm)
 
     # ---------- helpers ----------
     @staticmethod
@@ -1459,154 +1770,268 @@ class Orchestrator:
     @staticmethod
     def next_field(case: Case) -> Optional[str]:
         r = case.request
-        for f, v in [("supplier", r.supplier_key), ("period", r.period), ("headcount", r.headcount),
+        for f, v in [("supplier", r.supplier_name), ("period", r.period), ("headcount", r.headcount),
                      ("vehicles", r.vehicles), ("contact", r.contact)]:
             if v is None:
                 return f
         return None
 
     @staticmethod
-    def question_for(case: Case, field: Optional[str]) -> str:
+    def plan_for(case: Case, outcome: str, facts: Optional[list[str]] = None, said: str = "") -> ReplyPlan:
+        """Python decides what the agent asks next; ReplyWriter decides how to word it.
+        `said` is a fixed-wording version of `outcome`, used only in the fallback message."""
         r = case.request
         sup = r.supplier_name or "the supplier"
-        if field == "supplier":
-            return "Which supplier should we request sustainability data from?"
-        if field == "period":
-            return "Which reporting period should the data cover? (The sample documents cover **FY2024**.)"
-        if field == "headcount":
-            on_file = SUPPLIER_MASTER[r.supplier_key]["headcount_on_file"] if r.supplier_key else None
-            hint = f" Our supplier master has **{on_file:,}** on file. Confirm it or give the correct figure." if on_file else ""
-            return (f"How many employees does {sup} have? I need an exact number because it decides whether "
-                    f"the EU value-chain cap applies.{hint}")
-        if field == "vehicles":
-            return (f"Does {sup} run its own vehicles or burn fuel on site (boilers, generators)? "
-                    "This decides whether Scope 1 is required.")
-        if field == "contact":
-            return f"Who should receive the request at {sup}? (email address)"
-        n_req, n_opt = len(r.required_ids), len(r.optional_ids)
-        return (f"The request is ready: **{n_req} required** and **{n_opt} optional** data points. Review the "
-                "card on the right. Nothing is sent until you click **Confirm & send**.")
+        field = Orchestrator.next_field(case)
+        lead = (said + " ") if said else ""
+        if field is None:
+            n_req, n_opt = len(r.required_ids), len(r.optional_ids)
+            return ReplyPlan(
+                outcome=outcome, facts=(facts or []) + [f"The request has {n_req} required and {n_opt} optional data "
+                                                        "points (shown on the request card)."],
+                ask="Tell the analyst the request is ready to review on the request card, and that nothing is sent "
+                    "until they click Confirm & send.",
+                topic="ready", must_include=[["Confirm & send", "Confirm and send"]],
+                fallback=(f"{lead}The request is ready: **{n_req} required** and **{n_opt} optional** data points. "
+                          "Review the card, then click **Confirm & send**. Nothing is sent before that."))
+        if field == "period" and r.pending_period:
+            p = r.pending_period
+            prev = f"FY{int(p['start'][:4]) - 1}"
+            short = p["label"].split(" (")[0]
+            return ReplyPlan(
+                outcome=outcome, facts=facts or [],
+                ask=f"Should the request use {short} anyway (the supplier can only report part of the year), "
+                    f"or {prev}, the last full financial year?",
+                topic="period_confirm", must_include=[[short], [prev]],
+                fallback=(f"{lead}{short} isn't over until {_day(date.fromisoformat(p['end']))}, so the supplier "
+                          f"could only report part of the year. Use **{short}** anyway, or **{prev}** (the last "
+                          "full year)?"))
+        asks = {
+            "supplier": ("which supplier the request should go to (the company name)", "",
+                         "Which supplier should this data request go to? Please give the company name."),
+            "period": ("which reporting period the data should cover",
+                       "BuyerCo's financial year runs from 1 January to 31 December",
+                       "Which reporting period should the data cover?"),
+            "headcount": (f"how many employees {sup} has, as an exact whole number",
+                          "it decides whether the EU value-chain cap applies",
+                          f"How many employees does {sup} have? I need an exact number because it decides "
+                          "whether the EU value-chain cap applies."),
+            "vehicles": (f"whether {sup} runs its own vehicles or burns fuel on site (boilers, generators): yes, no "
+                         "or not sure", "it decides whether Scope 1 emissions are required",
+                         f"Does {sup} run its own vehicles or burn fuel on site (boilers, generators)? This "
+                         "decides whether Scope 1 is required."),
+            "contact": (f"the email address of the person at {sup} who should receive the request", "",
+                        f"Who should receive the request at {sup}? Please give their email address."),
+        }
+        ask, why, question = asks[field]
+        return ReplyPlan(outcome=outcome, facts=facts or [], ask=ask, why=why, topic=field,
+                         fallback=lead + question)
+
+    def reply(self, case: Case, message: str, plan: ReplyPlan, steps: list[str]) -> None:
+        text, wsteps = self.replier.write(case, message, plan)
+        self.say(case, "analyst", text, steps + wsteps)
 
     def start(self, case: Case) -> None:
-        self.say(case, "analyst", "Hi, I'm the supplier data agent. I'll set up the request with you, check "
-                 "what the supplier sends back, and only bring you the items that need a human decision.\n\n"
-                 + self.question_for(case, "supplier"))
+        plan = self.plan_for(case, "This is the start of the conversation. Introduce yourself in one sentence: you "
+                                   "set up the data request with the analyst, check what the supplier sends back, "
+                                   "and only bring the analyst the items that need a human decision.")
+        plan.fallback = ("Hi, I'm the supplier data agent. I'll set up the request with you, check what the "
+                         "supplier sends back, and only bring you the items that need a human decision.\n\n"
+                         + plan.fallback)
+        self.reply(case, "", plan, [])
 
     # ---------- analyst chat ----------
     def analyst_message(self, case: Case, text: str) -> None:
         case.chats["analyst"].append(ChatMessage(role="user", content=text))
+        r = case.request
         expected = self.next_field(case) or "confirmation" if case.stage == Stage.DRAFT else "nothing"
-        key = case.request.supplier_key
-        if expected == "contact" and key and ON_FILE.search(text):
-            # Deterministic shortcut: "use the one on file" → the contact from the supplier master record.
-            contact = SUPPLIER_MASTER[key]["contact"]
-            steps = [f"PYTHON lookup_supplier({key}).contact → {contact} (analyst asked for the one on file)"]
-            self.say(case, "analyst", self._set_field(case, "contact", contact, steps), steps)
+        if expected == "period" and r.pending_period:
+            self._confirm_period(case, text)
             return
         if expected == "vehicles" and len(text.split()) <= 3 and parse_vehicles(text):
             # Deterministic shortcut: a bare "Yes" is ambiguous to Gemma (it once read it as "confirm & send"),
             # but here it can only answer the question just asked.
             steps = [f"PYTHON short answer to the vehicles question → {parse_vehicles(text)} (no Gemma call needed)"]
-            self.say(case, "analyst", self._set_field(case, "vehicles", text, steps), steps)
+            self._apply_fields(case, text, {"vehicles": text}, steps)
             return
         action, steps = self.analyst.interpret(case, text, expected)
-        steps.append(f"PYTHON action · {action.action}({action.field}={action.value!r}, target={action.target!r})")
+        given = {f: getattr(action.fields, f).strip() for f in REQUEST_FIELDS if getattr(action.fields, f).strip()}
+        steps.append(f"PYTHON action · {action.action}({', '.join(f'{k}={v!r}' for k, v in given.items())}"
+                     f"{', target=' + repr(action.target) if action.target else ''})")
 
-        if case.stage == Stage.DRAFT and action.action == "provide_field":
-            reply = self._set_field(case, action.field if action.field != "none" else expected, action.value, steps)
-            self.say(case, "analyst", reply, steps)
+        if case.stage == Stage.DRAFT and (action.action == "provide_fields" or given):
+            self._apply_fields(case, text, given, steps)
         elif case.stage == Stage.DRAFT and action.action == "confirm_send":
-            if self.next_field(case) is None:
-                self.say(case, "analyst", "Use the **Confirm & send** button on the request card. I don't send "
-                         "anything without your click.", steps)
+            missing = [f for f, v in [("supplier", r.supplier_name), ("period", r.period), ("headcount", r.headcount),
+                                      ("vehicles", r.vehicles), ("contact", r.contact)] if v is None]
+            if missing:
+                plan = self.plan_for(case, "The analyst asked to send the request, but it is still missing: "
+                                           + ", ".join(missing) + ".", said="Not yet: the request isn't complete.")
             else:
-                self.say(case, "analyst", "Not yet. " + self.question_for(case, self.next_field(case)), steps)
+                plan = self.plan_for(case, "The analyst asked you to send the request. You never send anything "
+                                           "yourself; they must click the button.",
+                                     said="I don't send anything without your click.")
+            self.reply(case, text, plan, steps)
         elif action.action == "start_over" and case.stage == Stage.DRAFT:
             case.request = Request()
-            self.say(case, "analyst", "Starting over. " + self.question_for(case, "supplier"), steps)
+            self.reply(case, text, self.plan_for(case, "The analyst asked to start over, so the request was cleared.",
+                                                 said="Starting over."), steps)
         elif action.action == "explain_finding":
             self.say(case, "analyst", self._explain(case, action.target, text), steps)
         elif action.action == "value_history":
             self.say(case, "analyst", self._history(case, action.target, text), steps)
         elif action.action == "list_fixed":
             self.say(case, "analyst", self._fixed_summary(case), steps)
+        elif case.stage == Stage.DRAFT:
+            self.reply(case, text, self.plan_for(case, "The analyst's message didn't answer the open question. "
+                                                       "Don't answer anything beyond the brief."), steps)
         else:
-            if case.stage == Stage.DRAFT:
-                self.say(case, "analyst", self.question_for(case, self.next_field(case)), steps)
-            else:
-                self.say(case, "analyst", "I can explain any finding, show a value's history, or list what the "
-                         "supplier fixed themselves. Decisions are made with the buttons on the right.", steps)
+            self.say(case, "analyst", "I can explain any finding, show a value's history, or list what the "
+                     "supplier fixed themselves. Decisions are made with the buttons on the right.", steps)
 
-    def _set_field(self, case: Case, field: str, value: str, steps: list[str]) -> str:
+    def _apply_fields(self, case: Case, message: str, given: dict[str, str], steps: list[str]) -> None:
+        """Validate every field the analyst gave (one message can hold several), then reply once."""
         r = case.request
-        if field == "supplier":
-            key = lookup_supplier(value)
-            steps.append(f"PYTHON lookup_supplier({value!r}) → {SUPPLIER_MASTER[key]['name'] if key else 'not found'}")
-            if not key:
-                return (f"I can't find “{value}” in the supplier master. Known suppliers: "
-                        + ", ".join(s["name"] for s in SUPPLIER_MASTER.values()) + ".")
-            r.supplier_key, r.supplier_name = key, SUPPLIER_MASTER[key]["name"]
-        elif field == "period":
-            p = validate_period(value)
-            steps.append(f"PYTHON validate_period({value!r}) → {p or 'rejected'}")
-            if not p:
-                return "This proof of concept's sample documents cover 2024, so please choose **FY2024**."
-            r.period = p
-        elif field == "headcount":
-            n = validate_headcount(value)
-            steps.append(f"PYTHON validate_headcount({value!r}) → {n if n else 'not a whole number'}")
-            if not n:
-                return ("I need an exact whole number. A rough figure could change which items we're allowed "
-                        "to require. If you're unsure, use the figure on file.")
-            r.headcount = n
-            cap = apply_value_chain_cap(n)
-            steps.append(f"PYTHON apply_value_chain_cap({n}) → {'applies' if cap else 'does not apply'}")
-            note = (f"{n:,} employees is under 1,000, so the **value-chain cap applies**. Scope 3 will be "
-                    "**optional** and the supplier can decline it. _(Flagged for awareness, not a legal "
-                    "determination.)_" if cap else
-                    f"{n:,} employees is 1,000 or more, so the value-chain cap doesn't apply and Scope 3 "
-                    "will be **required**.")
-            build_request(r)
-            steps.append(f"PYTHON build_request → {len(r.required_ids)} required, {len(r.optional_ids)} optional")
-            return note + "\n\n" + self.question_for(case, self.next_field(case))
-        elif field == "vehicles":
-            v = parse_vehicles(value)
-            steps.append(f"PYTHON parse_vehicles({value!r}) → {v or 'unclear'}")
-            if not v:
-                return "Sorry, is that a yes, no or not sure?"
-            r.vehicles = v
-        elif field == "contact":
-            e = validate_email(value)
-            steps.append(f"PYTHON validate_email({value!r}) → {e or 'invalid'}")
-            if not e:
-                return "That doesn't look like an email address. Could you check it?"
-            r.contact = e
-        else:
-            return self.question_for(case, self.next_field(case))
+        outcomes, said, facts = [], [], []
+        for field in REQUEST_FIELDS:          # fixed order: the period check needs nothing else, the cap needs headcount
+            value = given.get(field)
+            if not value:
+                continue
+            o, s, f = self._apply_field(case, field, value, steps)
+            outcomes.append(o)
+            said.append(s)
+            facts += f
         if r.headcount is not None:
             build_request(r)
             steps.append(f"PYTHON build_request → {len(r.required_ids)} required, {len(r.optional_ids)} optional")
-        return "Got it. " + self.question_for(case, self.next_field(case))
+        if not outcomes:
+            outcomes, said = ["The analyst's message didn't contain any request details."], []
+        self.reply(case, message, self.plan_for(case, " ".join(outcomes), facts, " ".join(x for x in said if x)), steps)
+
+    def _apply_field(self, case: Case, field: str, value: str, steps: list[str]) -> tuple[str, str, list[str]]:
+        """Validate and save one request field with a Python tool.
+        Returns (outcome for the ReplyWriter, fixed wording for the fallback, facts the reply may state)."""
+        r = case.request
+        if field == "supplier":
+            name = validate_supplier_name(value)
+            steps.append(f"PYTHON validate_supplier_name({value!r}) → {name or 'rejected'}")
+            if not name:
+                return (f"“{value}” doesn't look like a company name, so it wasn't saved.",
+                        "That doesn't look like a company name.", [])
+            r.supplier_name, r.supplier_key = name, slugify(name)
+            return f"Saved the supplier: {name}.", f"Supplier: **{name}**.", []
+        if field == "period":
+            return self._apply_period(case, value, steps)
+        if field == "headcount":
+            n = validate_headcount(value)
+            steps.append(f"PYTHON validate_headcount({value!r}) → {n if n else 'not a whole number'}")
+            if not n:
+                return (f"“{value}” is not an exact whole number of employees, so it wasn't saved. A rough figure "
+                        "could change which items BuyerCo is allowed to require.",
+                        "I need an exact whole number of employees: a rough figure could change which items we can "
+                        "require.", [])
+            r.headcount = n
+            cap = apply_value_chain_cap(n)
+            steps.append(f"PYTHON apply_value_chain_cap({n}) → {'applies' if cap else 'does not apply'}")
+            if cap:
+                return (f"Saved the headcount: {n:,} employees.",
+                        f"{n:,} employees is under 1,000, so the **value-chain cap applies**: Scope 3 will be "
+                        f"**optional** and the supplier can decline it _({CAP_NOTE})_.",
+                        [f"{n:,} employees is under 1,000, so the EU value-chain cap applies: Scope 3 will be "
+                         f"optional and the supplier may decline it ({CAP_NOTE})."])
+            return (f"Saved the headcount: {n:,} employees.",
+                    f"{n:,} employees is 1,000 or more, so the value-chain cap doesn't apply and Scope 3 will be "
+                    "**required**.",
+                    [f"{n:,} employees is 1,000 or more, so the value-chain cap doesn't apply and Scope 3 will be "
+                     "required."])
+        if field == "vehicles":
+            v = parse_vehicles(value)
+            steps.append(f"PYTHON parse_vehicles({value!r}) → {v or 'unclear'}")
+            if not v:
+                return (f"Couldn't tell whether “{value}” means yes, no or not sure for own vehicles / on-site fuel.",
+                        "Is that a yes, no or not sure for own vehicles or on-site fuel?", [])
+            r.vehicles = v
+            return (f"Saved: own vehicles or on-site fuel = {v}.", f"Own vehicles or on-site fuel: **{v}**.",
+                    ["Scope 1 emissions will be optional (only if applicable)."] if v == "No" else [])
+        if field == "contact":
+            e = validate_email(value)
+            steps.append(f"PYTHON validate_email({value!r}) → {e or 'invalid'}")
+            if not e:
+                return (f"“{value}” isn't a valid email address, so it wasn't saved.",
+                        "That doesn't look like an email address.", [])
+            r.contact = e
+            return f"Saved the contact email: {e}.", f"Contact: {e}.", []
+        return "Nothing was saved.", "", []
+
+    def _apply_period(self, case: Case, value: str, steps: list[str]) -> tuple[str, str, list[str]]:
+        """Gemma/regex read the wording; Python resolves dates against today and checks the period is usable."""
+        r = case.request
+        spec, psteps = self.periods.read(value)
+        steps += psteps
+        now = today()
+        period, problem = resolve_period(spec, now)
+        steps.append(f"PYTHON resolve_period(today={now.isoformat()}) → "
+                     f"{period['label'] if period else 'none'}{' · ' + problem if problem else ''}")
+        if problem == "incomplete" and period:
+            r.pending_period = period       # plan_for asks the analyst to confirm it
+            return (f"The analyst asked for {period['label']}. Today is {_day(now)}, so that period isn't over until "
+                    f"{_day(date.fromisoformat(period['end']))} and the supplier could only report part of it.", "", [])
+        if problem or not period:
+            name = period["label"] if period else "That period"
+            return {
+                "future": (f"{name} hasn't started yet, so it wasn't saved.", "That period hasn't started yet."),
+                "length": (f"{name} isn't 12 months long; BuyerCo asks for a full 12-month reporting period. Ask for "
+                           "the first and last month of a full year.", "BuyerCo needs a full 12-month reporting period."),
+            }.get(problem, (f"Couldn't tell which reporting period “{value}” means. Ask for a year or the first and "
+                            "last month.", "I couldn't tell which period you mean.")) + ([],)
+        self._save_period(case, period, steps)
+        return f"Saved the reporting period: {period['label']}.", f"Period: **{period['label']}**.", []
+
+    def _confirm_period(self, case: Case, text: str) -> None:
+        """The analyst answers 'use the unfinished year anyway, or the last full one?'."""
+        r = case.request
+        pending = r.pending_period or {}
+        spec = parse_period_text(text)
+        same = spec is not None and (resolve_period(spec, today())[0] or {}).get("start") == pending.get("start")
+        if AFFIRM.match(text.strip()) or same:
+            steps = [f"PYTHON analyst confirmed {pending['label']} (part-year)"]
+            self._save_period(case, pending, steps)
+            self.reply(case, text, self.plan_for(
+                case, f"The analyst confirmed {pending['label']}. Saved it.",
+                [f"The year isn't over, so the supplier's figures will cover part of {pending['label'].split(' (')[0]}."],
+                said=f"OK, **{pending['label']}** it is."), steps)
+            return
+        r.pending_period = None
+        self._apply_fields(case, text, {"period": text}, ["PYTHON analyst chose a different period"])
+
+    @staticmethod
+    def _save_period(case: Case, period: dict[str, str], steps: list[str]) -> None:
+        r = case.request
+        r.period, r.period_start, r.period_end, r.pending_period = (period["label"], period["start"],
+                                                                    period["end"], None)
+        steps.append(f"PYTHON set period → {period['start']} to {period['end']}")
 
     def confirm_send(self, case: Case) -> None:
-        """Human gate: only the analyst's button click sends the request."""
+        """Human gate: only the analyst's button click releases the request to the supplier."""
         if case.stage != Stage.DRAFT or self.next_field(case) is not None:
             return
-        build_request(case.request)
-        case.request.sent_at = datetime.now().strftime("%d %b %Y %H:%M")
+        r = build_request(case.request)
+        r.sent_at = datetime.now().strftime("%d %b %Y %H:%M")
         case.stage = Stage.SUPPLIER
-        case.log("analyst", "request sent", f"{case.request.supplier_name}, {case.request.period}, "
-                 f"headcount {case.request.headcount}, cap {'applies' if case.request.cap_applies else 'n/a'}")
-        self.say(case, "analyst", f"Sent ✓ to {case.request.contact}. I'll check {case.request.supplier_name}'s "
-                 "documents as they arrive, sort out mechanical issues (units, periods, missing items) with them "
-                 "directly, and only bring you what needs a decision.",
-                 [f"PYTHON send_request(to={case.request.contact!r}) → delivered (simulated)"])
-        opt = ", ".join(CATALOGUE[i].label for i in case.request.optional_ids)
-        self.say(case, "supplier", f"Hi {case.request.supplier_name} 👋 BuyerCo has asked for your **FY2024** "
-                 "sustainability data. You don't need to fill in a long form: upload the documents you already "
-                 "have (energy bills, HR summary, waste reports, policies) and I'll read them for you. You "
-                 "confirm everything before it's sent."
+        case.log("analyst", "request sent", f"{r.supplier_name}, {r.period}, "
+                 f"headcount {r.headcount}, cap {'applies' if r.cap_applies else 'n/a'}, contact {r.contact}")
+        self.say(case, "analyst", f"The request is now open for **{r.supplier_name}** in the supplier view, with "
+                 f"{r.contact} recorded as the recipient. This proof of concept doesn't send email. I'll check "
+                 "their documents as they arrive, sort out mechanical issues (units, periods, missing items) with "
+                 "them directly, and only bring you what needs a decision.",
+                 [f"PYTHON open_request(contact={r.contact!r}) → visible in the supplier view (no email sent)"])
+        opt = ", ".join(CATALOGUE[i].label for i in r.optional_ids)
+        self.say(case, "supplier", f"Hi {r.supplier_name}, BuyerCo has asked for your sustainability data for "
+                 f"**{r.period}**. You don't need to fill in a long form: upload the documents you already have "
+                 "(energy bills, HR summary, waste reports, policies) and I'll read them for you. You confirm "
+                 "everything before it's submitted."
                  + (f"\n\nOptional for you: {opt}. You may decline it." if opt else ""))
+
 
     # ---------- supplier: documents ----------
     def add_documents(self, case: Case, files: list[tuple[str, bytes]], use_cache: bool = True,
@@ -1643,7 +2068,8 @@ class Orchestrator:
             case.ungrounded += dropped
             for item, chunk in kept:
                 v = make_value(item.datapoint_id, item.raw_value, item.raw_unit, item.period_text, item.evidence,
-                               item.method, item.source_quote, rec.name, chunk.page, "document")
+                               item.method, item.source_quote, rec.name, chunk.page, "document",
+                               years=period_years(case.request))
                 if chunk.ocr_lines:   # read from a scan: keep the OCR confidence of the quoted line
                     v.ocr_conf = quote_ocr_confidence(item.source_quote, chunk.ocr_lines)
                     steps.append(f"PYTHON ocr_confidence · {CATALOGUE[v.dp].label} from {rec.name} "
@@ -1701,8 +2127,13 @@ class Orchestrator:
     def _record_from_chat(self, case: Case, a: SupplierAction, text: str, steps: list[str]) -> str:
         dp = CATALOGUE[a.datapoint_id]
         n, _issue = parse_number(a.value, integer=dp.dimension == "count")
-        # Safeguard 6: the figure must appear in the supplier's own message.
-        grounded = ground(a.value, text) if n is None else number_supported_by_quote(n, text)
+        # Safeguard 6: the figure must appear in the supplier's own words: this message, or an earlier one
+        # they refer back to. That message becomes the value's source quote.
+        def has_figure(msg: str) -> bool:
+            return ground(a.value, msg) if n is None else number_supported_by_quote(n, msg)
+        earlier = [m.content for m in reversed(case.chats["supplier"][:-1]) if m.role == "user"]
+        text = next((msg for msg in [text, *earlier] if has_figure(msg)), text)
+        grounded = has_figure(text)
         if not a.value.strip() or not grounded:
             steps.append("PYTHON ground · figure not found in the supplier's message → rejected")
             return f"I couldn't find a figure for {dp.label.lower()} in your message. Could you type it with its unit?"
@@ -1713,7 +2144,7 @@ class Orchestrator:
         evidence = ("estimated" if ESTIMATE_WORDS.search(low)
                     else "calculated" if CALC_WORDS.search(low) else "measured")
         v = make_value(dp.id, a.value, a.unit, a.period_text, evidence, method,
-                       text, "Supplier (chat)", "", "chat")
+                       text, "Supplier (chat)", "", "chat", years=period_years(case.request))
         steps += add_value(case, v)
         merge_findings(case)
         case.log("supplier", "value recorded via chat", f"{dp.label}: {a.value} {a.unit}")
@@ -1774,7 +2205,7 @@ class Orchestrator:
         elif decision == "ack":
             f.status = "acknowledged"
         elif decision == "ask" and not f.question:
-            f.question, steps = self.writer.write(f)
+            f.question, steps = self.writer.write(f, case.request)
             f.history.append("follow-up drafted")
             case.log("agent", "follow-up drafted", f"{f.id}: {' | '.join(steps)}")
         f.history.append(f"analyst: {decision}")
@@ -1796,7 +2227,8 @@ class Orchestrator:
         case.stage = Stage.FOLLOWUP
         case.round += 1
         case.log("analyst", "follow-up sent", f"{len(asks)} question(s)")
-        self.say(case, "analyst", f"Sent {len(asks)} question(s) ✓ I'll re-check the answers as soon as they come in.")
+        self.say(case, "analyst", f"{len(asks)} question(s) are now with the supplier in their view. I'll re-check "
+                 "the answers as soon as they come in.")
         self.say(case, "supplier", f"BuyerCo has **{len(asks)} follow-up question(s)**. Answer by uploading a "
                  "document or telling me the figure, then press **Send answers**:\n\n"
                  + "\n".join(f"{i}. {f.question}" for i, f in enumerate(asks, 1)))
@@ -1805,9 +2237,10 @@ class Orchestrator:
         case.stage = Stage.ACCEPTED
         case.log("analyst", "data accepted", case.request.supplier_name or "")
         path = export_case(case)
-        self.say(case, "analyst", f"Done ✓ {case.request.supplier_name}'s FY2024 data is accepted for review. "
+        short = period_short(case.request)
+        self.say(case, "analyst", f"Done ✓ {case.request.supplier_name}'s {short} data is accepted for review. "
                  f"The normalised dataset is exported to `{path.relative_to(BASE_DIR)}` with sources and the audit trail.")
-        self.say(case, "supplier", "BuyerCo has accepted your FY2024 data. Nothing else is needed. Thank you!")
+        self.say(case, "supplier", f"BuyerCo has accepted your {short} data. Nothing else is needed. Thank you!")
         return path
 
     # ---------- analyst Q&A helpers (deterministic answers) ----------
@@ -1855,10 +2288,20 @@ class Orchestrator:
         return "Handled before reaching you:\n" + ("\n".join(lines) if lines else "- nothing yet")
 
 
+def period_short(req: Request) -> str:
+    """'FY2025' for a financial year, else the date range itself."""
+    return (req.period or "").split(" (")[0]
+
+
+def export_name(req: Request) -> str:
+    """File name stem for the export, e.g. 'acme-ltd_fy2025'."""
+    return f"{req.supplier_key or 'supplier'}_{slugify(period_short(req)) if req.period else 'period'}"
+
+
 def export_case(case: Case) -> Path:
     """Write the normalised dataset + findings + audit trail to exports/."""
     EXPORT_DIR.mkdir(exist_ok=True)
-    name = (case.request.supplier_key or "supplier") + "_FY2024"
+    name = export_name(case.request)
     rows = []
     for dp_id in case.request.required_ids + case.request.optional_ids:
         v = case.values.get(dp_id)
@@ -2136,9 +2579,10 @@ class FixtureExtractor(Extractor):
 
 def new_case_for(key: str, headcount: Optional[int] = None, vehicles: str = "Yes") -> Case:
     """A case whose request is already sent (used by tests, eval and the demo)."""
-    s = SUPPLIER_MASTER[key]
-    req = Request(supplier_key=key, supplier_name=s["name"], period=PERIOD_LABEL,
-                  headcount=headcount or s["headcount_on_file"], vehicles=vehicles, contact=s["contact"])
+    s = SAMPLE_SUPPLIERS[key]
+    label, start, end = SAMPLE_PERIOD
+    req = Request(supplier_key=key, supplier_name=s["name"], period=label, period_start=start, period_end=end,
+                  headcount=headcount or s["headcount"], vehicles=vehicles, contact=s["contact"])
     case = Case(request=build_request(req), stage=Stage.SUPPLIER)
     case.request.sent_at = "test"
     return case
@@ -2165,9 +2609,37 @@ def selftest() -> bool:
     check("50,000 kg CO2e -> 50 t", normalise_unit(CATALOGUE["B3_SCOPE2_LB"], 50000, "kg CO2e")[0] == 50.0)
     check("3,200 litres -> 3.2 m3", abs(normalise_unit(CATALOGUE["B6_WATER"], 3200, "litres")[0] - 3.2) < 1e-9)
     check("'kWh' for water is rejected", normalise_unit(CATALOGUE["B6_WATER"], 5, "kWh")[1] is not None)
-    check("period 2023 -> mismatch", check_period("2023", "") is False)
-    check("period Apr 2023-Mar 2024 -> mismatch", check_period("1 April 2023 to 31 March 2024", "") is False)
-    check("period Jan-Dec 2024 -> ok", check_period("Jan-Dec 2024", "") is True)
+    y24 = frozenset({2024})
+    check("period 2023 -> mismatch", check_period("2023", "", y24) is False)
+    check("period Apr 2023-Mar 2024 -> mismatch", check_period("1 April 2023 to 31 March 2024", "", y24) is False)
+    check("period Jan-Dec 2024 -> ok", check_period("Jan-Dec 2024", "", y24) is True)
+    check("split FY: '2025' alone can't be judged", check_period("2025", "", frozenset({2025, 2026})) is None)
+    # Reporting period: words -> spec -> dates, resolved against a fixed "today" (6 Dec 2026).
+    now = date(2026, 12, 6)
+
+    def period(text: str) -> tuple[Optional[str], str]:
+        spec = parse_period_text(text)
+        p, problem = resolve_period(spec, now) if spec else (None, "unclear")
+        return (p or {}).get("start"), problem
+    check("'current financial year' -> FY2026, not over yet", period("current financial year") == ("2026-01-01", "incomplete"))
+    check("'last year' -> FY2025, usable", period("last year") == ("2025-01-01", ""))
+    check("'FY2025' / 'fy25' -> 2025", period("FY2025") == period("fy25") == ("2025-01-01", ""))
+    check("'Apr 2025 - Mar 2026' -> range", period("Apr 2025 - Mar 2026") == ("2025-04-01", ""))
+    check("'FY2027' -> hasn't started", period("FY2027")[1] == "future")
+    check("'Jan-Jun 2025' style range -> not 12 months", period("Jan 2025 to Jun 2025")[1] == "length")
+    check("'2025/26' -> ask which months", period("2025/26")[1] == "unclear")
+    check("no period in 'the usual' -> left to Gemma", parse_period_text("the usual") is None)
+    check("supplier name accepted as typed", validate_supplier_name(" Acme Widgets Ltd. ") == "Acme Widgets Ltd")
+    check("'shannon supplier' -> 'shannon'", validate_supplier_name("shannon supplier") == "shannon")
+    check("email / 'yes' / a question aren't names",
+          not any(validate_supplier_name(x) for x in ("ops@acme.example", "yes", "who should I pick?")))
+    plan = ReplyPlan(outcome="Saved the supplier: Acme Ltd.", ask="how many employees", topic="headcount",
+                     fallback="How many employees?")
+    brief = "Outcome: Saved the supplier: Acme Ltd."
+    check("reply check: good reply passes", check_reply("Thanks! How many **employees** does Acme Ltd have?", brief, plan) == "")
+    check("reply check: invented number blocked", "numbers" in check_reply("Is it 142 employees?", brief, plan))
+    check("reply check: 'on file' blocked", "on file" in check_reply("Use the employees on file?", brief, plan))
+    check("reply check: claim of sending blocked", "sent" in check_reply("I've sent it. How many employees?", brief, plan))
     check("ground: verbatim quote passes", ground("Total waste collected 2023: 38 tonnes",
                                                   "Summary\nTotal  waste collected 2023: 38 tonnes\n"))
     check("ground: invented quote fails", not ground("Water use 2024: 900 m3", "Total waste collected 2023"))
@@ -2179,9 +2651,48 @@ def selftest() -> bool:
     check("safety scan ignores normal text", safety_scan("Gifts must be declared.") is None)
     f_tmp = Finding(id="MISSING_REQUIRED:B6_WATER", rule="MISSING_REQUIRED", dp="B6_WATER", severity="high",
                     title="", message="")
-    check("template question passes verify", verify_question(template_question(f_tmp), CATALOGUE["B6_WATER"]))
+    check("template question passes verify",
+          verify_question(template_question(f_tmp, SAMPLE_PERIOD[0]), CATALOGUE["B6_WATER"], y24))
     check("question without unit fails verify",
-          not verify_question("Please send your water withdrawal for 2024.", CATALOGUE["B6_WATER"]))
+          not verify_question("Please send your water withdrawal for 2024.", CATALOGUE["B6_WATER"], y24))
+    check("question without the period fails verify",
+          not verify_question("Please send your water withdrawal in m³.", CATALOGUE["B6_WATER"], y24))
+
+    # --- analyst intake, offline (Gemma unavailable -> Python's fallback wording; state must still be right) ---
+    os.environ["ESG_TODAY"] = now.isoformat()
+    orch0 = Orchestrator(GemmaClient(offline=True))
+    c0 = Case()
+    orch0.start(c0)
+    for text in ("Acme Widgets Ltd", "current financial year"):
+        orch0.analyst_message(c0, text)
+    check("unfinished FY2026 needs confirmation", c0.request.period is None and c0.request.pending_period is not None)
+    orch0.analyst_message(c0, "no, use last year")
+    check("analyst switched to FY2025", c0.request.period_start == "2025-01-01" and c0.request.pending_period is None)
+    for text in ("about 200", "120", "yes", "not an email", "esg@acme.example"):
+        orch0.analyst_message(c0, text)
+    r0 = c0.request
+    check("rough headcount rejected, exact one kept", r0.headcount == 120)
+    check("intake complete from analyst input only", Orchestrator.next_field(c0) is None and r0.contact == "esg@acme.example"
+          and r0.supplier_name == "Acme Widgets Ltd" and r0.vehicles == "Yes")
+    check("no reply offers values the analyst didn't give",
+          not any(DEMO_WORDS.search(normalise_text(m.content)) for m in c0.chats["analyst"]))
+    # Several details in ONE message are all saved; a value is only accepted from the analyst's own words.
+    c1 = Case()
+    orch0.start(c1)
+    c1.chats["analyst"].append(ChatMessage(role="user", content="Shannon, they burn fuel on site, 1200 employees, "
+                                                                 "contact shannon@example.com"))
+    orch0._apply_fields(c1, c1.chats["analyst"][-1].content, {"supplier": "Shannon", "vehicles": "they burn fuel on site",
+                        "headcount": "1200", "contact": "shannon@example.com"}, [])
+    r1 = c1.request
+    check("four fields from one message saved", (r1.supplier_name, r1.vehicles, r1.headcount, r1.contact)
+          == ("Shannon", "Yes", 1200, "shannon@example.com") and Orchestrator.next_field(c1) == "period")
+    c1.chats["analyst"].append(ChatMessage(role="user", content="i told you that in my first message"))
+    check("memory: value from an earlier message is grounded", said_before(c1, "analyst", "1200"))
+    check("memory: value never written is not", not said_before(c1, "analyst", "1500"))
+    orch0.confirm_send(c0)
+    check("request opened for the supplier with the chosen period",
+          c0.stage == Stage.SUPPLIER and "FY2025" in c0.chats["supplier"][-1].content)
+    del os.environ["ESG_TODAY"]
 
     # --- full flow on Shannon with the fixture extractor ---
     make_samples()
@@ -2218,7 +2729,7 @@ def selftest() -> bool:
     orch.supplier_submit(case2)
     orch.decide(case2, "MISSING_REQUIRED:B6_WATER", "ask")
     q = next(f for f in case2.findings if f.id == "MISSING_REQUIRED:B6_WATER").question or ""
-    check("follow-up question drafted (template fallback offline)", verify_question(q, CATALOGUE["B6_WATER"]))
+    check("follow-up question drafted (template fallback offline)", verify_question(q, CATALOGUE["B6_WATER"], y24))
     for f in orch.pending_decisions(case2):
         orch.decide(case2, f.id, "ack" if f.rule in ACK_ONLY else "accept")
     orch.send_questions(case2)
@@ -2231,6 +2742,15 @@ def selftest() -> bool:
                           period_text="2024", method="", answer="")
     orch._record_from_chat(case2, good, "Our water use in 2024 was 3,200 m3 from the meter", [])
     check("chat value recorded", case2.values["B6_WATER"].value == 3200)
+    # Memory: "record the figure I gave you" → the figure is taken (and quoted) from the earlier message.
+    case2.chats["supplier"] += [ChatMessage(role="user", content="Total waste was 41 tonnes in 2024"),
+                                ChatMessage(role="assistant", content="Thanks."),
+                                ChatMessage(role="user", content="please record the waste figure I gave you")]
+    recall = SupplierAction(action="record_value", datapoint_id="B7_WASTE", value="41", unit="tonnes",
+                            period_text="2024", method="", answer="")
+    orch._record_from_chat(case2, recall, "please record the waste figure I gave you", [])
+    check("memory: figure from an earlier supplier message recorded with that quote",
+          case2.values["B7_WASTE"].value == 41 and "41 tonnes" in case2.values["B7_WASTE"].quote)
     orch.supplier_submit(case2)
     water = next(f for f in case2.findings if f.id == "MISSING_REQUIRED:B6_WATER")
     check("asked finding resolved after answer", water.status == "resolved")
@@ -2246,7 +2766,7 @@ def selftest() -> bool:
     check("OCR confidence taken from the quoted line", quote_ocr_confidence("Water used in 2024: 3,200 m3", lines) == 0.97)
     case4 = new_case_for("corrib")
     v4 = make_value("B7_WASTE", "48", "t", "2024", "measured", "", "Total waste: 4B t", "scan.pdf", "p.1 (OCR)",
-                    "document")
+                    "document", years=period_years(case4.request))
     v4.ocr_conf = quote_ocr_confidence("Total waste: 4B t", lines)
     add_value(case4, v4)
     merge_findings(case4)
@@ -2294,7 +2814,7 @@ def evaluate_agent(fresh: bool = False) -> None:
                 tp, fp, fn = len(got & gold), len(got - gold), len(gold - got)
                 tp_all, fp_all, fn_all = tp_all + tp, fp_all + fp, fn_all + fn
                 kept = sum(1 for _ in case.values)
-                print(f"{SUPPLIER_MASTER[key]['name']}: TP {tp}  FP {fp}  FN {fn}  · values {kept} · "
+                print(f"{SAMPLE_SUPPLIERS[key]['name']}: TP {tp}  FP {fp}  FN {fn}  · values {kept} · "
                       f"discarded (ungrounded) {len(case.ungrounded)}")
                 for x in sorted(got - gold):
                     print(f"    false positive: {x}")
@@ -2618,8 +3138,8 @@ LEAVE_LABELS = {
     "UNSUPPORTED_ESTIMATE": ("Send as estimate", "Supplier sent the estimate without a basis"),
     "UNREADABLE_DOCUMENT": ("Ignore this file", "Supplier asked BuyerCo to ignore this file"),
 }
-SUPPLIER_SUGGESTIONS = ["What documents do I need?", "Where do I find water usage?",
-                        "Can you just estimate water for me?", "What counts as Scope 1?"]
+# General help questions only; they never offer a value or a fact about the supplier.
+SUPPLIER_SUGGESTIONS = ["What documents do I need?", "Where do I find water usage?", "What counts as Scope 1?"]
 SEV_BADGE = {"high": ("High", "red"), "medium": ("Medium", "amber"), "low": ("Low", "zinc"), "info": ("Info", "zinc")}
 AI_AVATAR = ":material/auto_awesome:"
 SYSTEM_NOTES = {"Not resolved by the supplier before submitting", "Supplier responded; re-checked by the agent"}
@@ -2676,11 +3196,6 @@ def typewriter(text: str):
         time.sleep(0.006)
 
 
-def _set_role(role: str) -> None:
-    """Callback: runs before widgets are rebuilt, so it may change the segmented control's value."""
-    st.session_state.role = role
-
-
 def _rerun_after(fn, *args) -> None:
     fn(*args)
     st.rerun()
@@ -2688,13 +3203,13 @@ def _rerun_after(fn, *args) -> None:
 
 # ---------------------------------------------------------------- header + stepper
 def ui_header(orch: Orchestrator, case: Case) -> None:
-    ss = st.session_state
     c1, c2 = st.columns([1, 1], vertical_alignment="center")
     with c1:
         who = case.request.supplier_name
         html(f'<div class="brand"><div class="mark">{ICON_LEAF}</div><div style="min-width:0">'
              '<div class="name">ESG Supplier Data Agent</div>'
-             f'<div class="sub">BuyerCo · FY2024{" · " + esc(who) if who else ""} · decision support, '
+             f'<div class="sub">BuyerCo{" · " + esc(who) if who else ""}'
+             f'{" · " + esc(period_short(case.request)) if case.request.period else ""} · decision support, '
              'not a compliance ruling</div></div></div>')
     with c2:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", key="ctrl"):
@@ -2702,13 +3217,9 @@ def ui_header(orch: Orchestrator, case: Case) -> None:
             label = ("Gemma 4 31B · live" if live else
                      "Gemma · no API key" if not api_key_present() else "Gemma · cached replay")
             html(f'<span class="live {"" if live else "off"}"><span class="dot"></span>{label}</span>', width="content")
+            # A browser refresh starts a new session (and a new case); there is no separate reset button.
             st.segmented_control("View", ["Analyst", "Supplier"], key="role", label_visibility="collapsed",
                                  required=True)
-            if st.button("Reset", key="reset", type="tertiary", icon=":material/restart_alt:",
-                         help="Start the demo again from an empty request"):
-                for k in list(ss.keys()):
-                    del ss[k]
-                st.rerun()
     cur = STAGE_INDEX[case.stage]
     parts = []
     for i, (label, who) in enumerate(STEPS_UI):
@@ -2763,18 +3274,9 @@ def ui_chat(orch: Orchestrator, case: Case, who: str) -> None:
 
 
 def chat_suggestions(case: Case, who: str) -> list[str]:
+    """Quick prompts under the chat. Never values: while the analyst sets up the request, the agent asks."""
     if who == "supplier":
         return SUPPLIER_SUGGESTIONS if case.stage in (Stage.SUPPLIER, Stage.FOLLOWUP) else []
-    if case.stage == Stage.DRAFT:
-        field = Orchestrator.next_field(case)
-        key = case.request.supplier_key
-        return {
-            "supplier": [s["name"] for s in SUPPLIER_MASTER.values()],
-            "period": ["FY2024"],
-            "headcount": [f'{SUPPLIER_MASTER[key]["headcount_on_file"]:,}'] if key else [],
-            "vehicles": ["Yes", "No", "Not sure"],
-            "contact": ["Use the one on file"] if key else [],
-        }.get(field or "", [])
     if case.stage in (Stage.REVIEW, Stage.FOLLOWUP):
         return ["What did the supplier fix themselves?", "Explain the first item"]
     if case.stage == Stage.ACCEPTED:
@@ -2836,7 +3338,7 @@ def ui_next_step(orch: Orchestrator, case: Case, role: str) -> None:
     if case.stage == Stage.ACCEPTED:
         cta = None
         if role == "Analyst":
-            name = (r.supplier_key or "supplier") + "_FY2024"
+            name = export_name(r)
             jp, cp = EXPORT_DIR / f"{name}.json", EXPORT_DIR / f"{name}.csv"
             if jp.exists():
                 def cta():
@@ -2844,7 +3346,7 @@ def ui_next_step(orch: Orchestrator, case: Case, role: str) -> None:
                                        type="primary", icon=":material/download:", width="stretch")
                     st.download_button("Download CSV", cp.read_bytes(), file_name=cp.name, key="dl_csv",
                                        width="stretch")
-        next_step_card("done", "Complete", f"{esc(r.supplier_name or '')}'s FY2024 data is accepted",
+        next_step_card("done", "Complete", f"{esc(r.supplier_name or '')}'s {esc(period_short(r))} data is accepted",
                        "The normalised dataset, its sources and the audit trail are exported.", cta=cta)
         return
 
@@ -2853,9 +3355,7 @@ def ui_next_step(orch: Orchestrator, case: Case, role: str) -> None:
         what = {Stage.DRAFT: "to send a data request", Stage.SUPPLIER: "to upload and check their documents",
                 Stage.REVIEW: "to review the submission", Stage.FOLLOWUP: "to answer the follow-up questions"}
         next_step_card("wait", "Waiting", f"Waiting for {waiting} {what[case.stage]}",
-                       "This demo plays both sides. Switch view to continue.",
-                       cta=lambda: st.button(f"Switch to {actor}", key="switch", type="primary", on_click=_set_role,
-                                             args=(actor,), icon=":material/swap_horiz:", width="stretch"))
+                       "Nothing to do here yet. This view updates when they're done.")
         return
 
     eyebrow = f"Your turn · {role}"
@@ -2926,9 +3426,9 @@ def ui_request_card(case: Case) -> None:
     sent = case.stage != Stage.DRAFT
     nxt = Orchestrator.next_field(case)
     with st.container(border=True, key="card_request"):
-        desc = (f"Sent {esc(r.sent_at or '')} to {esc(r.contact or '')}" if sent
+        desc = (f"Opened {esc(r.sent_at or '')} · recipient {esc(r.contact or '')}" if sent
                 else "Filled in from your answers in the chat")
-        right = badge("Sent", "green") if sent else badge("Draft", "zinc")
+        right = badge("Open", "green") if sent else badge("Draft", "zinc")
         rows = [("supplier", "Supplier", r.supplier_name), ("period", "Reporting period", r.period),
                 ("headcount", "Employees", f"{r.headcount:,}" if r.headcount else None),
                 ("vehicles", "Own vehicles / fuel use", r.vehicles), ("contact", "Contact", r.contact)]
@@ -3125,7 +3625,8 @@ def ui_supplier_overview(orch: Orchestrator, case: Case) -> None:
     if case.stage in (Stage.REVIEW, Stage.ACCEPTED):
         ok = case.stage == Stage.ACCEPTED
         html(f'<div class="callout {"ok" if ok else ""}"><div class="ic">{"✓" if ok else "⏳"}</div><div>'
-             + ("<b>Accepted.</b> BuyerCo has accepted your FY2024 data. Nothing else is needed." if ok else
+             + (f"<b>Accepted.</b> BuyerCo has accepted your {esc(period_short(r))} data. Nothing else is needed."
+                if ok else
                 "<b>Submitted.</b> BuyerCo is reviewing your data. You'll be asked if anything needs a follow-up.")
              + "</div></div>")
         return
@@ -3148,7 +3649,7 @@ def ui_supplier_overview(orch: Orchestrator, case: Case) -> None:
     else:
         opt = ", ".join(CATALOGUE[i].label for i in r.optional_ids)
         html(f'<div class="callout"><div class="ic">✉</div><div><b>BuyerCo asks for {len(r.required_ids)} items '
-             f'for {PERIOD_LABEL}</b>' + (f" · optional: {esc(opt)}" if opt else "") + '.<br>'
+             f'for {esc(r.period or "")}</b>' + (f" · optional: {esc(opt)}" if opt else "") + '.<br>'
              '<span class="muted">No long form: upload what you have and the assistant fills in the rest. You check '
              'everything before it is sent.</span></div></div>')
 
@@ -3162,20 +3663,6 @@ def ui_supplier_overview(orch: Orchestrator, case: Case) -> None:
         if files:
             ss.upl_key += 1
             do_upload(orch, case, [(f.name, f.getvalue()) for f in files])
-        key = r.supplier_key or ""
-        have = {d.name for d in case.docs}
-        initial = [n for n in SAMPLE_DOCS.get(key, {}).get("initial", {}) if n not in have]
-        extra = [n for n in SAMPLE_DOCS.get(key, {}).get("extra", {}) if n not in have] if case.docs else []
-        if initial or extra:
-            html('<div class="sec-label">Demo sample documents</div>')
-            with st.container(horizontal=True, gap="small"):
-                if initial and st.button(f"Add sample pack ({len(initial)} files)", key="add_initial",
-                                         type="primary" if not case.docs else "secondary",
-                                         icon=":material/upload_file:"):
-                    do_upload(orch, case, [(n, (SAMPLE_DIR / key / n).read_bytes()) for n in initial])
-                for n in extra:
-                    if st.button(n, key=f"add_{n}", icon=":material/add:"):
-                        do_upload(orch, case, [(n, (SAMPLE_DIR / key / n).read_bytes())])
         if case.docs:
             html('<div class="docs">' + "".join(f'<span class="docchip">{esc(d.name)}</span>' for d in case.docs)
                  + "</div>")
