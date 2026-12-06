@@ -1,0 +1,11 @@
+metric,value,unit,period,evidence
+Reporting period,1 Jan 2024 - 31 Dec 2024,,2024,
+Electricity consumption,210000,kWh,2024,Utility invoices
+Renewable electricity share,100,%,2024,Green tariff certificate
+Scope 1 emissions,38.2,tCO2e,2024,Calculated from fuel records
+Scope 2 emissions (location-based),52.5,tCO2e,2024,Calculated from metered kWh
+Water withdrawal,1150,m3,2024,Water utility invoices
+Total waste generated,12.4,tonnes,2024,Weighbridge records
+Recordable work accidents,0,count,2024,Accident log
+Corruption or bribery convictions,0,count,2024,Legal register
+Scope 3 emissions,not reported,,2024,Optional item

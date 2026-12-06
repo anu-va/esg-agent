@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+.cache/
+exports/
+.ruff_cache/
+.DS_Store
+.claude/
