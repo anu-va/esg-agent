@@ -1,4 +1,4 @@
-"""Check every Streamlit call in esg_agent.py against the installed Streamlit's real signatures.
+"""Check every Streamlit call in 26339470.py against the installed Streamlit's real signatures.
 
 Catches "unexpected keyword argument" errors (an option added in a newer Streamlit) without having to click
 through every screen. CI runs it on Python 3.9, which gets Streamlit 1.50, the oldest version we support.
@@ -14,7 +14,7 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "esg_agent.py"
+SOURCE = ROOT / "26339470.py"
 
 # Element methods can be called on st or on a container/column/tab object (a DeltaGenerator).
 DG_METHODS = {n for n in dir(DeltaGenerator) if not n.startswith("_")}

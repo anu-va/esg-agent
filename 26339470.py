@@ -3,6 +3,11 @@
 ESG Supplier Data Quality & Questionnaire Gap Analysis Agent
 ============================================================
 
+File: 26339470.py (named by student ID, as the submission requires). The whole agent is in this one
+file: orchestrator, Gemma sub-agents, tools, Streamlit UI and tests. Because the name starts with a
+digit, `import 26339470` is not valid Python; other code loads it with
+importlib.import_module("26339470") (see server.py and tests/). Running it needs no import at all.
+
 A proof-of-concept AI agent that helps a large buyer ("BuyerCo") collect reliable
 sustainability data from its SME suppliers. It checks supplier documents against a
 requirements profile derived from the EU Voluntary SME standard (VSME, Basic Module),
@@ -37,14 +42,14 @@ HOW TO RUN (this file is self-contained: it needs no other project files)
        Without a key only --selftest works (the app opens but cannot read documents).
 
     3. Run:
-        python esg_agent.py --selftest                     # deterministic checks, no API calls, no key
-        python esg_agent.py --eval                         # Gemma on 3 sample suppliers vs gold labels
-        streamlit run esg_agent.py --theme.base light      # the app (analyst + supplier views)
+        python 26339470.py --selftest                      # deterministic checks, no API calls, no key
+        python 26339470.py --eval                          # Gemma on 3 sample suppliers vs gold labels
+        streamlit run 26339470.py --theme.base light       # the app (analyst + supplier views)
 
     More commands:
-        python esg_agent.py --eval --fresh   # bypass the response cache, 5 runs (stability check)
-        python esg_agent.py --redteam        # only the adversarial set (document injections, chat attacks)
-        python esg_agent.py --samples        # (re)generate the sample supplier documents
+        python 26339470.py --eval --fresh    # bypass the response cache, 5 runs (stability check)
+        python 26339470.py --redteam         # only the adversarial set (document injections, chat attacks)
+        python 26339470.py --samples         # (re)generate the sample supplier documents
 
     Google Colab (Python 3.12): upload this file, add GOOGLE_API_KEY in the Secrets panel (key icon,
     turn on "Notebook access"), then run in a cell:
@@ -52,8 +57,8 @@ HOW TO RUN (this file is self-contained: it needs no other project files)
         !pip install -q rapidocr onnxruntime pypdfium2
         import os; from google.colab import userdata
         os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")
-        !python esg_agent.py --selftest
-        !python esg_agent.py --eval
+        !python 26339470.py --selftest
+        !python 26339470.py --eval
     (Run it as a file with !python, not pasted into cells: it locates its folders from its own path.
     The Streamlit app also starts in Colab but needs a tunnel such as cloudflared to open in a browser.)
 
@@ -180,7 +185,7 @@ load_dotenv(BASE_DIR / ".env")
 #   OPENROUTER_API_KEY  -> Gemma through OpenRouter (the default; pinned hosts, strict JSON schemas)
 #   GOOGLE_API_KEY      -> Gemma through Google AI Studio / the Gemini API (the key Colab's "Secrets" panel
 #                          offers; GEMINI_API_KEY is accepted too). In a Colab notebook the secret is read
-#                          directly; for `!python esg_agent.py` set os.environ["GOOGLE_API_KEY"] first.
+#                          directly; for `!python 26339470.py` set os.environ["GOOGLE_API_KEY"] first.
 # LLM_PROVIDER=openrouter|google forces one; by default OpenRouter is used when its key is set, else Google.
 _KEY_PLACEHOLDERS = {"", "YOUR_OPENROUTER_API_KEY_HERE", "YOUR_GOOGLE_API_KEY_HERE"}
 
@@ -2763,7 +2768,7 @@ def export_case(case: Case) -> Path:
 # samples and scores the findings against the GOLD labels.
 
 # The source of every file in sample_docs/. make_samples() writes them on first run; after editing this dict,
-# run `python esg_agent.py --samples` to regenerate them, and update GOLD below (and SHANNON_FIXTURE for
+# run `python 26339470.py --samples` to regenerate them, and update GOLD below (and SHANNON_FIXTURE for
 # Shannon) if you change what a file says.
 #
 # Layout: supplier key -> group -> file name -> spec
@@ -4600,7 +4605,7 @@ def run_app() -> None:
 # =============================================================================
 # §11  ENTRY POINT
 # =============================================================================
-# `streamlit run esg_agent.py` renders the app; `python esg_agent.py --<flag>` runs the command line.
+# `streamlit run 26339470.py` renders the app; `python 26339470.py --<flag>` runs the command line.
 
 def _running_in_streamlit() -> bool:
     """True when the file is run by `streamlit run` (render the app instead of the CLI)."""
@@ -4631,8 +4636,8 @@ def main() -> None:
     elif args.eval:
         evaluate_agent(fresh=args.fresh, runs=args.runs)
     else:
-        print("Run the app with:  streamlit run esg_agent.py\n"
-              "Other commands:    python esg_agent.py --selftest | --eval [--fresh [--runs N]] | --redteam | --samples")
+        print("Run the app with:  streamlit run 26339470.py\n"
+              "Other commands:    python 26339470.py --selftest | --eval [--fresh [--runs N]] | --redteam | --samples")
 
 
 if __name__ == "__main__":   # `streamlit run` also executes the file as __main__; importing it runs nothing

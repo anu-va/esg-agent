@@ -137,7 +137,7 @@ def launch() -> None:
     # headless skips Streamlit's first-run email prompt; the browser is opened here instead.
     threading.Thread(target=open_browser_when_ready, args=(url, port), daemon=True).start()
     try:
-        subprocess.call([str(VENV_PY), "-m", "streamlit", "run", str(ROOT / "esg_agent.py"),
+        subprocess.call([str(VENV_PY), "-m", "streamlit", "run", str(ROOT / "26339470.py"),
                          "--server.headless", "true", "--server.port", str(port),
                          "--browser.gatherUsageStats", "false"], cwd=ROOT)
     except KeyboardInterrupt:
