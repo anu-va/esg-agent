@@ -29,7 +29,7 @@ jobs:
         run: python -m pip install -r requirements.txt
 
       - name: Self-test (deterministic checks, no API calls)
-        run: python esg_agent.py --selftest
+        run: python 26339470.py --selftest
 
       - name: Every Streamlit call exists in this Streamlit version
         run: python tests/check_streamlit_api.py

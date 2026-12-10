@@ -1,9 +1,9 @@
 """
 HTTP API for the Next.js frontend (web/).
 
-A thin layer over the Orchestrator in esg_agent.py: every endpoint calls one orchestrator method and returns
-the whole case as a view model. All rules, routing and status logic stay in esg_agent.py; this file only
-translates HTTP to method calls. The Streamlit UI (`streamlit run esg_agent.py`) keeps working unchanged.
+A thin layer over the Orchestrator in 26339470.py: every endpoint calls one orchestrator method and returns
+the whole case as a view model. All rules, routing and status logic stay in 26339470.py; this file only
+translates HTTP to method calls. The Streamlit UI (`streamlit run 26339470.py`) keeps working unchanged.
 
 Run:  .venv/bin/uvicorn server:app --port 8000
 """
@@ -21,8 +21,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-import esg_agent as ea
-from esg_agent import ACK_ONLY, CATALOGUE, Case, Stage
+import importlib
+
+# The agent file is named 26339470.py (student ID), which is not a valid `import` name.
+ea = importlib.import_module("26339470")
+ACK_ONLY, CATALOGUE, Case, Stage = ea.ACK_ONLY, ea.CATALOGUE, ea.Case, ea.Stage
 
 app = FastAPI(title="ESG Supplier Data Agent API")
 app.add_middleware(

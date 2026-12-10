@@ -41,7 +41,7 @@ If something breaks after an update, delete the `.venv` folder and start again.
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt     # Windows: .venv\Scripts\pip install -r requirements.txt
 cp .env.example .env                           # Windows: copy .env.example .env   (then add your key)
-.venv/bin/streamlit run esg_agent.py           # Windows: .venv\Scripts\streamlit run esg_agent.py
+.venv/bin/streamlit run 26339470.py           # Windows: .venv\Scripts\streamlit run 26339470.py
 ```
 
 </details>
@@ -49,9 +49,9 @@ cp .env.example .env                           # Windows: copy .env.example .env
 CLI checks (no UI; on Windows use `.venv\Scripts\python`):
 
 ```bash
-.venv/bin/python esg_agent.py --selftest   # deterministic tools, no API calls
-.venv/bin/python esg_agent.py --eval       # precision/recall vs gold labels (needs key or cache)
-.venv/bin/python esg_agent.py --samples    # regenerate sample_docs/
+.venv/bin/python 26339470.py --selftest   # deterministic tools, no API calls
+.venv/bin/python 26339470.py --eval       # precision/recall vs gold labels (needs key or cache)
+.venv/bin/python 26339470.py --samples    # regenerate sample_docs/
 ```
 
 Scanned PDF pages and photos (PNG/JPG) are read with RapidOCR. Its models ship inside the pip package,
@@ -73,18 +73,18 @@ Add `GOOGLE_API_KEY` in Colab's **Secrets** panel, then:
 !pip install -q -r requirements.txt
 import os; from google.colab import userdata
 os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")
-!python esg_agent.py --selftest      # no API calls
-!python esg_agent.py --eval          # Gemma on the 3 sample suppliers
+!python 26339470.py --selftest      # no API calls
+!python 26339470.py --eval          # Gemma on the 3 sample suppliers
 ```
 
-The Streamlit app runs in Colab too (`!streamlit run esg_agent.py &`) but needs a tunnel (e.g. cloudflared) to open.
+The Streamlit app runs in Colab too (`!streamlit run 26339470.py &`) but needs a tunnel (e.g. cloudflared) to open.
 Through Google, Gemma's JSON output may not be schema-enforced; the agent then puts the schema in the prompt and
 relies on its Pydantic validation and retry, so expect slightly more retries and results that differ from OpenRouter's.
 
 ## Next.js frontend (optional)
 
 `web/` is a Next.js + shadcn/ui frontend built with [beUI](https://beui.dev) components. It talks to `server.py`,
-a thin FastAPI layer over the same orchestrator, so every rule and decision still runs in `esg_agent.py`.
+a thin FastAPI layer over the same orchestrator, so every rule and decision still runs in `26339470.py`.
 
 ```bash
 .venv/bin/uvicorn server:app --port 8000      # API (reads .env like the Streamlit app)
@@ -110,4 +110,4 @@ chat → action  chat → action   doc → items  finding → question  findings
 The case moves through these stages: `DRAFT → SUPPLIER → REVIEW → (FOLLOWUP → REVIEW)* → ACCEPTED`. The supplier
 fixes mechanical issues at upload. Only judgement calls reach the analyst.
 
-See the docstring at the top of `esg_agent.py` for the safeguards list.
+See the docstring at the top of `26339470.py` for the safeguards list.

@@ -29,7 +29,7 @@ def ui() -> None:
         from streamlit.testing.v1.errors import AppTestError
     except ImportError:           # Streamlit 1.50 has no AppTestError
         AppTestError = ValueError
-    at = AppTest.from_file(str(ROOT / "esg_agent.py"), default_timeout=180).run()
+    at = AppTest.from_file(str(ROOT / "26339470.py"), default_timeout=180).run()
     check("app loads without errors", not at.exception, str([e.value for e in at.exception][:2]))
     toggles = at.get("button_group")
     check("Analyst/Supplier toggle is shown", len(toggles) >= 1)
@@ -50,8 +50,9 @@ def ui() -> None:
 CASE_SCRIPT = """
 import sys
 sys.path.insert(0, {root!r})
+import importlib
 import streamlit as st
-import esg_agent as ea
+ea = importlib.import_module("26339470")
 ss = st.session_state
 if "case" not in ss:
     orch = ea.get_orchestrator()
@@ -77,7 +78,8 @@ def later_screens() -> None:
 
 
 def export() -> None:
-    import esg_agent as ea
+    import importlib
+    ea = importlib.import_module("26339470")
     with tempfile.TemporaryDirectory() as tmp:
         ea.EXPORT_DIR = Path(tmp)
         orch = ea.Orchestrator(ea.GemmaClient(offline=True))
