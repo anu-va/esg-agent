@@ -16,28 +16,51 @@ supplier data. It does not certify compliance and does not assess whether a supp
 Foundational model: Gemma 4 (google/gemma-4-31b-it) via OpenRouter, or via Google AI Studio (Gemini API).
 
 ------------------------------------------------------------------------------
-HOW TO RUN
+HOW TO RUN (this file is self-contained: it needs no other project files)
 ------------------------------------------------------------------------------
-    pip install -r requirements.txt
-    cp .env.example .env            # then put your key in OPENROUTER_API_KEY or GOOGLE_API_KEY
-    streamlit run esg_agent.py      # the app (analyst + supplier views)
+    Python 3.9 or newer. The sample supplier documents are generated on first run
+    (into ./sample_docs next to this file); results go to ./exports.
 
-    python esg_agent.py --selftest  # deterministic checks, no API calls
-    python esg_agent.py --eval      # runs Gemma on 3 sample suppliers vs gold labels
-    python esg_agent.py --eval --fresh   # same, bypassing the cache, 5 times (stability check)
-    python esg_agent.py --redteam   # only the adversarial set (document injections, chat attacks)
-    python esg_agent.py --samples   # (re)generate the sample supplier documents
+    1. Install the packages:
+        pip install streamlit openai pydantic pint pypdf python-docx openpyxl fpdf2 python-dotenv
+        pip install rapidocr onnxruntime pypdfium2
+       The second line is only for OCR of scanned PDFs/photos. If it fails to install (OCR packages
+       can lag behind the newest Python), skip it: the agent still runs and flags scans as unreadable.
 
-    Flags (environment): DEMO_OFFLINE=1 replays cached Gemma responses only (no network);
-    DEMO_FIXTURE=1 replays prepared extractions for UI testing without a key;
-    ESG_TODAY=YYYY-MM-DD fixes "today" when resolving relative periods.
-    LLM_PROVIDER=openrouter|google picks the provider (default: OpenRouter if its key is set, else Google).
+    2. Give it ONE API key (Gemma 4 31B through either provider):
+        Google AI Studio  https://aistudio.google.com/apikey     -> GOOGLE_API_KEY
+        OpenRouter        https://openrouter.ai/keys             -> OPENROUTER_API_KEY
+       Either set it in the shell:        export GOOGLE_API_KEY=...   (Windows: set GOOGLE_API_KEY=...)
+       or put the line GOOGLE_API_KEY=... in a file named .env next to this file.
+       Without a key only --selftest works (the app opens but cannot read documents).
 
-    Google Colab: upload/clone the folder, then in a cell
-        !pip install -r requirements.txt
+    3. Run:
+        python esg_agent.py --selftest                     # deterministic checks, no API calls, no key
+        python esg_agent.py --eval                         # Gemma on 3 sample suppliers vs gold labels
+        streamlit run esg_agent.py --theme.base light      # the app (analyst + supplier views)
+
+    More commands:
+        python esg_agent.py --eval --fresh   # bypass the response cache, 5 runs (stability check)
+        python esg_agent.py --redteam        # only the adversarial set (document injections, chat attacks)
+        python esg_agent.py --samples        # (re)generate the sample supplier documents
+
+    Google Colab (Python 3.12): upload this file, add GOOGLE_API_KEY in the Secrets panel (key icon,
+    turn on "Notebook access"), then run in a cell:
+        !pip install -q streamlit openai pydantic pint pypdf python-docx openpyxl fpdf2 python-dotenv
+        !pip install -q rapidocr onnxruntime pypdfium2
         import os; from google.colab import userdata
-        os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")   # key from Colab's Secrets panel
+        os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")
+        !python esg_agent.py --selftest
         !python esg_agent.py --eval
+    (Run it as a file with !python, not pasted into cells: it locates its folders from its own path.
+    The Streamlit app also starts in Colab but needs a tunnel such as cloudflared to open in a browser.)
+
+    Optional environment settings:
+        LLM_PROVIDER=openrouter|google  pick the provider (default: OpenRouter if its key is set, else Google)
+        GEMMA_MODEL=...                 another model name (default google/gemma-4-31b-it)
+        DEMO_OFFLINE=1                  replay cached Gemma responses only (no network)
+        DEMO_FIXTURE=1                  replay prepared extractions, for UI testing without a key
+        ESG_TODAY=YYYY-MM-DD            fix "today" when resolving relative periods
 
 ------------------------------------------------------------------------------
 ARCHITECTURE (one deterministic orchestrator + six narrow Gemma sub-agents)
@@ -3282,7 +3305,7 @@ def evaluate_agent(fresh: bool = False, runs: int = 5) -> None:
     """Run the real Gemma extractor on the 3 sample suppliers and score findings vs gold labels."""
     llm = GemmaClient()
     if llm.offline and not any(CACHE_DIR.glob("extractor_*.json")):
-        print("No API key and no cached responses. Add OPENROUTER_API_KEY or GOOGLE_API_KEY to .env first.")
+        print("No API key and no cached responses. Set GOOGLE_API_KEY or OPENROUTER_API_KEY (environment or .env) first.")
         return
     print(f"Model: {llm.model} via {llm.provider} ({llm.mode})\n")
     tp_all = fp_all = fn_all = 0
@@ -4465,7 +4488,7 @@ def ui_supplier_overview(orch: Orchestrator, case: Case) -> None:
         html(card_head("Documents", "PDF, Word, Excel, CSV, text, or scans and photos (read with OCR). Each value keeps a link to its source page.",
                        badge(f"{len(case.docs)} read", "zinc") if case.docs else ""))
         if not api_key_present() and not DEMO_OFFLINE and os.getenv("DEMO_FIXTURE") != "1":
-            st.warning("Gemma is not configured. Add OPENROUTER_API_KEY or GOOGLE_API_KEY to .env to read documents.", icon="⚠️")
+            st.warning("Gemma is not configured. Set GOOGLE_API_KEY or OPENROUTER_API_KEY (environment or .env) to read documents.", icon="⚠️")
         files = st.file_uploader("Upload documents", accept_multiple_files=True, label_visibility="collapsed",
                                  type=["pdf", "docx", "xlsx", "csv", "txt", "md", "png", "jpg", "jpeg"], key=f"upl_{ss.upl_key}")
         if files:
