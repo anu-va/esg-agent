@@ -1,5 +1,6 @@
 metric,value,unit,period,evidence
 Reporting period,1 Jan 2024 - 31 Dec 2024,,2024,
+Total energy consumption (electricity + fuels),395,MWh,2024,Utility and fuel invoices
 Electricity consumption,210000,kWh,2024,Utility invoices
 Renewable electricity share,100,%,2024,Green tariff certificate
 Scope 1 emissions,38.2,tCO2e,2024,Calculated from fuel records

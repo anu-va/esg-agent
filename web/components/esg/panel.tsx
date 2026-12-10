@@ -155,7 +155,7 @@ function RequestSections({ c }: { c: CaseView }) {
       {r.headcount != null && (
         <Section
           title="What will be requested"
-          desc={`Value-chain cap ${r.capApplies ? "applies" : "does not apply"} (${r.headcount.toLocaleString()} employees), so ${r.capApplies ? "items beyond VSME are optional" : "Scope 3 can be required"}. Flagged for awareness, not a legal determination.`}
+          desc={`${r.capSummary ?? ""} Flagged for awareness, not a legal determination.`}
           flush
         >
           <DataTable head={["Data point", "Requirement"]}>
@@ -362,7 +362,7 @@ function Documents({ c, run }: { c: CaseView; run: Run }) {
 // The documents a supplier usually has, and which requested items each one covers. Plain language first:
 // suppliers think in files ("my electricity bill"), not data point codes.
 const DOC_GROUPS: { doc: string; hint: string; ids: string[] }[] = [
-  { doc: "Electricity bills or annual statement", hint: "Total electricity used, and the renewable share (fuel mix or green tariff certificate).", ids: ["B3_ELECTRICITY", "B3_RENEWABLE_PCT"] },
+  { doc: "Energy bills and fuel invoices", hint: "Total energy used (electricity plus fuels such as gas or diesel), electricity used, and the renewable share (fuel mix or green tariff certificate).", ids: ["B3_TOTAL_ENERGY", "B3_ELECTRICITY", "B3_RENEWABLE_PCT"] },
   { doc: "Carbon or emissions calculation", hint: "Scope 1 (fuel you burn yourself) and Scope 2 (purchased electricity). The calculation spreadsheet is best.", ids: ["B3_SCOPE1", "B3_SCOPE2_LB", "X_SCOPE3"] },
   { doc: "HR or payroll summary", hint: "Number of employees, and recordable work accidents (or your safety log).", ids: ["B8_HEADCOUNT", "B9_ACCIDENTS"] },
   { doc: "Water bills", hint: "Total water used in the period.", ids: ["B6_WATER"] },
@@ -553,7 +553,8 @@ function SupplierOverview({ c, run, onAsk }: { c: CaseView; run: Run; onAsk: Ask
           <p className="mt-1 text-[13px] text-muted-foreground">
             No forms to fill in. Upload the documents you already have and the assistant reads the figures out of them.
             You check everything before it goes to BuyerCo.
-            {r.optionalLabels.length > 0 && ` ${r.optionalLabels.join(", ")} is optional for you.`}
+            {r.beyondCapLabels.length > 0 &&
+              ` These items go beyond what BuyerCo may require from a company of your size under the EU value-chain cap, so you have a right to decline them: ${r.beyondCapLabels.join(", ")}.`}
           </p>
           <SupplierSteps c={c} />
           <div className="mt-3"><AskAssistant /></div>

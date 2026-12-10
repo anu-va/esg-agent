@@ -522,7 +522,7 @@ Each row: decision · options considered · chosen · why · evidence.
 | 15 | Unit handling | LLM converts vs `pint` | `pint` | No LLM arithmetic |
 | 16 | Scanned docs | Flag only / Gemma vision / Tesseract / RapidOCR | RapidOCR + pypdfium2 fallback | pip-only install; confidence scores; keeps quotes groundable |
 | 17 | Routing | Everything to the analyst vs shift-left | The supplier fixes mechanical issues; the analyst sees judgement calls | Less analyst load and less back-and-forth |
-| 18 | Value-chain cap | Ignore vs encode | Headcount < 1,000 makes Scope 3 optional, flagged "not a legal determination" | Reflects Omnibus I; honest framing |
+| 18 | Value-chain cap | Ignore vs encode | Per data point from Annex II: ≤ 1,000 employees makes items outside the cap optional (narrower cap at ≤ 10), flagged "not a legal determination" | Reflects Omnibus I and Delegated Reg. 2026/1560; honest framing |
 | 19 | Streaming | Wait for the full reply vs stream | Stream the Gemma text (`stream_field`) | Feels responsive (user feedback) |
 | 20 | Compliance filter | Broad `certif*` regex vs verdict words only | Verdict words only | The broad version rejected "certificates" (real bug) |
 | 21 | Request details | Hardcoded supplier/year/headcount vs analyst-provided | Analyst provides everything; the agent asks, no suggested values | Real tool; no unverified defaults |
@@ -560,9 +560,10 @@ Also list the **rejected or deferred ideas**:
 
 ## 7. Facts to verify before citing (don't cite from memory)
 
-- The VSME delegated regulation number and date (an earlier chat suggested "(EU) 2026/1560"; **unverified**).
-- Omnibus I: the entry-into-force date (18 Mar 2026 was used in our design notes), the value-chain cap threshold (1,000 employees) and the exact wording.
-- The current CSRD scope after Omnibus I (thresholds changed; describe them carefully or keep them general).
+- ✅ Verified on EUR-Lex (8 Dec 2026): VSME = Commission Delegated Regulation (EU) 2026/1560 of 3 July 2026, OJ 21.9.2026. Annex I is the standard; Art. 3(2) + Annex II list the only datapoints in the value-chain cap (narrower for ≤ 10 employees); the cap applies to FYs starting on/after 1 Jan 2027 (Art. 4).
+- ✅ Verified on EUR-Lex: Omnibus I = Directive (EU) 2026/470 of 24 Feb 2026, OJ 26.2.2026, in force 18 Mar 2026; transposition by 19 Mar 2027. Protected undertaking = does not exceed an average of 1,000 employees in the preceding FY (Art. 19a(3) of Directive 2013/34/EU); requester must say which items exceed the cap and that the supplier may decline them.
+- ✅ CSRD scope after Omnibus I: exceeds EUR 450m net turnover AND an average of 1,000 employees.
+- ✅ Ireland (Irish Statute Book, updated to 27 Nov 2026): S.I. No. 336/2024 transposes CSRD; S.I. No. 309/2025 is the stop-the-clock amendment; no Irish instrument transposes Omnibus I yet.
 - The Gemma 4 model card: parameter count, licence and context length.
 - OpenRouter structured outputs and provider routing documentation.
 - The EU AI Act category for decision-support tools with human oversight.

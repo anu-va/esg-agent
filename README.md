@@ -8,17 +8,43 @@ email); the agent asks for whatever is missing and never suggests values. Period
 financial year" resolves against today's date; a year that isn't over yet needs confirmation). Refreshing the
 page starts a new request. To try it, upload files from `sample_docs/<supplier>/` (they cover FY2024).
 
+**Demo tips** (on by default, switch in the header) put a short cue in each card: what to type, which sample
+files to upload (with download buttons, so no copy of `sample_docs/` is needed) and which button comes next.
+The main walkthrough uses Shannon; Liffey (edge cases) and Corrib (clean control) are offered as extras.
+Start with them hidden with `DEMO_TIPS=0`.
+
 Gemma 4 31B (via OpenRouter) reads documents and writes text. Python decides everything else.
 
 ## Run
 
+You need Python 3.9 or newer and an [OpenRouter API key](https://openrouter.ai/keys).
+
+- **Python:** the `python3` that ships with macOS (3.9) works. On Windows, install Python from
+  [python.org](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"** in the installer.
+- **Start the app:**
+  - **Windows:** double-click `start.bat`.
+  - **macOS:** double-click `start.command`. If macOS says it can't verify the file, right-click it and
+    choose **Open**.
+  - **Any system, from a terminal:** `python3 start.py` (on Windows: `py start.py`).
+
+The first run creates `.venv`, installs the packages (a few minutes) and asks for your key, which it saves
+in `.env` on your computer. After that the same double-click opens the app straight away at
+http://localhost:8501. Close the window to stop it.
+
+If something breaks after an update, delete the `.venv` folder and start again.
+
+<details><summary>Manual setup</summary>
+
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env          # then put your OpenRouter key in .env
-.venv/bin/streamlit run esg_agent.py
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt     # Windows: .venv\Scripts\pip install -r requirements.txt
+cp .env.example .env                           # Windows: copy .env.example .env   (then add your key)
+.venv/bin/streamlit run esg_agent.py           # Windows: .venv\Scripts\streamlit run esg_agent.py
 ```
 
-CLI checks (no UI):
+</details>
+
+CLI checks (no UI; on Windows use `.venv\Scripts\python`):
 
 ```bash
 .venv/bin/python esg_agent.py --selftest   # deterministic tools, no API calls

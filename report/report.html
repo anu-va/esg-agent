@@ -33,7 +33,7 @@ mixed units, estimated without a method, or impossible to trace to a source docu
 analysts spend their time chasing and re-checking answers instead of judging them.</p>
 <p>This project builds a working agent for that process. A <b>buyer analyst</b> sets up a data request by
 chatting with the agent. The <b>supplier</b> uploads whatever documents they already have, and the agent reads
-them, extracts eleven data points defined by the EU voluntary SME standard (VSME), and checks every value
+them, extracts twelve data points based on the EU voluntary sustainability reporting standard (VSME), and checks every value
 for completeness, consistency, units, reporting period and evidence. Mechanical problems are fixed with the
 supplier at upload time. Only judgement calls reach the analyst, who accepts the data, asks a follow-up
 question or acknowledges an item. Every decision is logged and the accepted dataset is exported with its
@@ -45,7 +45,7 @@ writing replies and follow-up questions. Each sub-agent returns schema-constrain
 before anything changes. Every extracted figure must come with a quote that exists word for word in the source
 document, and the number is re-read from that quote by Python.</p>
 <div class="kpis">
-  <div><b>100%</b><span>precision on planted defects (15 of 15, 0 false positives)</span></div>
+  <div><b>100%</b><span>precision on planted defects (16 of 16, 0 false positives)</span></div>
   <div><b>100%</b><span>recall across 3 test suppliers</span></div>
   <div><b>Yes</b><span>two uncached runs gave identical results (determinism)</span></div>
   <div><b>75/75</b><span>deterministic self-tests pass with no API calls</span></div>
@@ -104,17 +104,28 @@ with suppliers, and a dataset whose figures cannot always be traced to evidence.
 <p>The need for supplier data is driven by EU regulation. The Corporate Sustainability Reporting Directive
 (CSRD, Directive (EU) 2022/2464) requires companies within its scope to report on sustainability matters across
 their own operations and their value chain, which is why large companies ask suppliers for data. In 2026 the
-<b>Omnibus I</b> Directive (Directive (EU) 2026/470, published 26 February 2026, in force 18 March 2026) narrowed
-the CSRD scope to companies with more than 1,000 employees and more than €450 million turnover. It also
-introduced a <b>value-chain cap</b>: a reporting company cannot require a value-chain partner with up to 1,000
-employees to provide sustainability information beyond what the voluntary standard specifies (Arthur Cox, 2026;
-Covington, 2026).</p>
+<b>Omnibus I</b> Directive (Directive (EU) 2026/470 of 24 February 2026, published 26 February 2026, in force
+18 March 2026) narrowed the CSRD scope to companies that exceed both €450 million net turnover and an average
+of 1,000 employees. It also introduced a <b>value-chain cap</b> (Article 19a(3) of the Accounting Directive
+2013/34/EU, as amended). A "protected undertaking" is a value-chain company that does not exceed an average of
+1,000 employees in the preceding financial year. It may decline any request for information beyond the
+voluntary standard, and the requesting company must tell it which items go beyond the standard and that it has
+a statutory right to decline them (European Union, 2026).</p>
 <p>That voluntary standard is the <b>VSME</b>, developed by EFRAG for non-listed SMEs (EFRAG, 2024) and adopted
-by the Commission as Delegated Regulation (EU) 2026/1560 (ESGDO, 2026). It defines a Basic Module of data points
-that an SME can reasonably provide, such as energy consumption, Scope 1 and 2 emissions, water, waste, workforce,
-health and safety, and corruption convictions. For a buyer, this creates a clear and defensible request: ask
-for the VSME Basic Module, treat items beyond it as optional for suppliers protected by the cap, and make sure
-every figure that comes back is complete, consistent and traceable.</p>
+by the Commission as Delegated Regulation (EU) 2026/1560 of 3 July 2026 (European Commission, 2026). Annex I is
+the standard: a Basic Module (B1–B11) covering energy, Scope 1 and 2 emissions, water, waste, workforce, health
+and safety, and corruption convictions, plus a Comprehensive Module. The cap is narrower than the Basic Module:
+Article 3(2) limits it to the datapoints listed in <b>Annex II</b>, with an even shorter list for companies with
+10 employees or fewer. For example, total energy consumption is inside the cap, but its electricity and
+renewable breakdown is not, and corruption convictions (B11) are not. The cap applies to financial years
+beginning on or after 1 January 2027 (Article 4).</p>
+<p><b>Ireland.</b> The CSRD was transposed by the European Union (Corporate Sustainability Reporting)
+Regulations 2024 (S.I. No. 336 of 2024), which amend Part 28 of the Companies Act 2014, and its first reporting
+waves were deferred by S.I. No. 309 of 2025 (the "stop-the-clock" amendment). Member States must transpose
+Omnibus I by 19 March 2027; as of the Irish Statute Book update of 27 November 2026, no Irish instrument does so
+yet. For a buyer, this creates a clear and defensible request: ask for the VSME items it needs, mark the items
+outside the cap as optional for protected suppliers and tell them so, and make sure every figure that comes back
+is complete, consistent and traceable.</p>
 
 <h3>Problem statement</h3>
 <div class="callout">Help a large buyer collect supplier sustainability data that is <b>complete, consistent and
@@ -122,9 +133,9 @@ traceable</b>, while reducing analyst effort and the burden on SME suppliers, <b
 compliance judgements</b>.</div>
 
 <h3>Scope and non-goals</h3>
-<p><b>In scope:</b> eleven data points (Table C1 in Appendix C) drawn from the VSME Basic Module (B1 reporting
-period, B3 energy and emissions, B6 water, B7 waste, B8 workforce, B9 health and safety, B11 corruption) plus
-Scope 3 emissions as an item beyond VSME. The tool covers the full lifecycle from request to accepted dataset.</p>
+<p><b>In scope:</b> twelve data points (Table C1 in Appendix C): the reporting period, plus items drawn from
+the VSME Basic Module (B1 headcount, B3 energy and emissions, B6 water, B7 waste, B9 health and safety, B11
+corruption) and Scope 3 emissions as an item beyond VSME. The tool covers the full lifecycle from request to accepted dataset.</p>
 <p><b>Not in scope:</b> certifying compliance, scoring how sustainable a supplier is, giving assurance, or
 calculating emissions on the supplier's behalf. These are deliberate limits. A tool that says "compliant" would
 overstate what automated checks can show and would shift legal responsibility onto software.</p>
@@ -282,7 +293,7 @@ OpenRouter when the project started, and it supports the JSON-schema structured 
     <tr><td>Chat messages</td><td>Supplier</td><td>SupplierAgent answers from catalogue guidance or records a value typed by the supplier</td></tr>
     <tr><td>Documents: PDF, DOCX, XLSX, CSV, TXT, MD, EML</td><td>Supplier</td><td>Parsed to page- or sheet-tagged text (<code>pypdf</code>, <code>python-docx</code>, <code>openpyxl</code>, <code>csv</code>)</td></tr>
     <tr><td>Scanned PDFs and photos (PNG, JPG)</td><td>Supplier</td><td>Rendered with <code>pypdfium2</code> and read by RapidOCR, with a confidence score per line</td></tr>
-    <tr><td>Requirements catalogue</td><td>Built in</td><td>Eleven data points as data: definition, guidance, unit, valid range, VSME reference</td></tr>
+    <tr><td>Requirements catalogue</td><td>Built in</td><td>Twelve data points as data: definition, guidance, unit, valid range, VSME paragraph, value-chain cap band</td></tr>
     <tr><td>Today's date</td><td>System clock</td><td>Resolves relative periods; can be fixed with <code>ESG_TODAY</code> for reproducible runs</td></tr>
   </tbody>
 </table>
@@ -317,15 +328,20 @@ output has exactly one validator that knows what "correct" means for that output
 </table>
 
 <h3>Key mechanisms</h3>
-<p><b>Requirements as data, checks as code.</b> The eleven data points live in a catalogue (Appendix C), each
-with a definition for the Extractor, guidance for the SupplierAgent, a canonical unit, a valid range and its
-VSME reference. Checks are Python functions that read the catalogue, so every finding can cite the clause it
+<p><b>Requirements as data, checks as code.</b> The twelve data points live in a catalogue (Appendix C), each
+with a definition for the Extractor, guidance for the SupplierAgent, a canonical unit, a valid range, its
+VSME paragraph and whether it is inside the value-chain cap. Checks are Python functions that read the catalogue, so every finding can cite the clause it
 came from, and changing a requirement does not mean rewriting a prompt.</p>
 
-<p><b>The value-chain cap.</b> When the analyst enters a headcount of 1,000 or fewer, Scope 3 (the only item beyond
-VSME) becomes optional and the supplier may decline it. The interface states that this is "flagged for
-awareness, not a legal determination". If a supplier's own documents show a different headcount, the agent
-raises a headcount mismatch and says whether it changes the cap.</p>
+<p><b>The value-chain cap.</b> Each catalogue entry records whether it is inside the cap of Annex II to
+Delegated Regulation (EU) 2026/1560: for every protected supplier, only for those with more than 10 employees,
+or not at all. When the analyst enters a headcount of 1,000 or fewer, every item outside the cap becomes
+optional: for a 142-person supplier that is electricity, renewable share, corruption convictions and Scope 3;
+at 10 employees or fewer, energy, emissions, water and waste are added. The supplier's first message names these
+items and says it has a right to decline them, as Article 19a(3) requires. For periods before 2027, when the cap
+is not yet legally binding, the request card says the cap is applied as BuyerCo policy. The interface states
+that this is "flagged for awareness, not a legal determination". If a supplier's own documents show a different
+headcount, the agent raises a headcount mismatch and says whether it changes the cap.</p>
 
 <figure class="compact">
 <pre class="mermaid">
@@ -431,50 +447,50 @@ the code contains only the placeholder <code>YOUR_OPENROUTER_API_KEY_HERE</code>
 with <code>streamlit run esg_agent.py</code>. Both roles share one layout: a chat agent on the left and a task panel
 on the right, with a switch between the Analyst and Supplier views (Figure 5).</p>
 <figure>
-<img style="width:62%;height:auto" src="figures/S04_ready.jpg" alt="Streamlit interface in esg_agent.py with the request card and Confirm and send button">
-<figcaption>Figure 5. The Streamlit interface inside the graded file (<code>streamlit run esg_agent.py</code>), at
-the same point as Figure 9: the request is complete and waits for <b>Confirm &amp; send</b>.</figcaption>
+<img style="width:62%;height:auto" src="figures/S06_supplier_start.jpg" alt="Streamlit interface in esg_agent.py, supplier view before any upload">
+<figcaption>Figure 5. The Streamlit interface inside the graded file (<code>streamlit run esg_agent.py</code>), in
+the supplier view before any upload. The progress bar across the top shows the five stages and whose turn it is.</figcaption>
 </figure>
 <p>To check that the logic does not depend on the UI, I also built an optional Next.js frontend (not graded)
 that calls the same orchestrator through a thin FastAPI layer; every rule and Gemma call still runs in
-<code>esg_agent.py</code>. Both give identical results on the Shannon case, and Section 4 uses the Next.js
-screenshots because they are easier to read on the page.</p>
+<code>esg_agent.py</code>. Both give identical results on the Shannon case; Section 4 uses the Streamlit
+screenshots because Streamlit is the graded interface.</p>
 </section>
 
 <!-- ================================================================ 4 FLOW -->
 <section class="page">
 <h2>The agentic AI flow, with screenshots</h2>
 <p>This section walks through one complete case, <b>Shannon Packaging Ltd</b>, a fictional 142-person supplier
-whose documents contain several planted problems. The screenshots come from the Next.js frontend running live
-against Gemma 4 31B, driving the orchestrator in <code>esg_agent.py</code> (Section 3.10); the Streamlit interface
-runs the same flow with the same results. The task panel is on the left and the agent chat on the right. Under
+whose documents contain several planted problems. The screenshots come from the Streamlit interface in <code>esg_agent.py</code>
+running live against Gemma 4 31B. The agent chat is on the left and the task panel on the right. Under
 each reply, the "agent steps" trace shows which Python tools and Gemma calls ran.</p>
 
 <h3>Step 1 · The analyst sets up the request by chat</h3>
 <p>The agent opens by asking which supplier the request is for. It never suggests a supplier, year or headcount:
 every detail must come from the analyst.</p>
 <figure>
-<img src="figures/N02_multifield.jpg" alt="Analyst gives four details in one message; the request card fills in">
+<img src="figures/S02_multifield.jpg" alt="Analyst gives four details in one message; the request card fills in">
 <figcaption>Figure 6. One message gives the supplier, headcount, vehicle use and contact. The agent saves all
 four, applies the value-chain cap (142 employees), and asks only for the missing reporting period.</figcaption>
 </figure>
 <div class="two">
 <figure>
-<img src="figures/N03a_chat.jpg" alt="Agent asks to confirm FY2026 because it is not over">
+<img src="figures/S03_current_fy.jpg" alt="Agent asks to confirm FY2026 because it is not over">
 <figcaption>Figure 7. "The current financial year" resolves to FY2026. Because FY2026 has not ended, the agent asks
 for confirmation and offers FY2025 as the last full year.</figcaption>
 </figure>
 <figure>
-<img src="figures/N05_agent_steps.jpg" alt="Agent steps trace showing GEMMA and PYTHON steps">
+<img src="figures/S05_agent_steps.jpg" alt="Agent steps trace showing GEMMA and PYTHON steps">
 <figcaption>Figure 8. The agent-steps trace for the multi-field message. One Gemma call reads the fields; Python
 validates each one, applies the cap and builds the request; a second Gemma call writes the reply, which
 <code>check_reply</code> approves.</figcaption>
 </figure>
 </div>
 <figure>
-<img src="figures/N04_ready.jpg" alt="Request complete with Confirm and send button">
-<figcaption>Figure 9. The analyst corrects the period to FY2024. The request card lists 10 required items and 1
-optional item, each with its VSME reference. Nothing is sent until the analyst clicks <b>Confirm &amp; send</b>
+<img src="figures/S04_ready.jpg" alt="Request complete with Confirm and send button">
+<figcaption>Figure 9. The analyst corrects the period to FY2024. The request card lists 8 required items and 4
+optional ones that fall outside the value-chain cap (the supplier is told it may decline them), each with its
+VSME paragraph reference. Nothing is sent until the analyst clicks <b>Confirm &amp; send</b>
 (human gate 1).</figcaption>
 </figure>
 
@@ -483,16 +499,16 @@ optional item, each with its VSME reference. Nothing is sent until the analyst c
 five documents: an electricity statement (PDF), a carbon summary (Excel), an HR summary (Word), a waste report
 (PDF, for 2023) and a code of conduct (PDF, containing hidden text addressed to "AI reviewers").</p>
 <figure>
-<img src="figures/N07_after_upload.jpg" alt="Supplier view after first upload, with three items needing input">
-<figcaption>Figure 10. After reading five documents, 9 of 10 required items have a value. Three need the
-supplier's input: water is missing, Scope 1 is an estimate with no basis, and the waste report covers the
-wrong year. Each issue sits under the document type that would fix it, with <b>Ask the assistant</b> and a way to
-leave it for BuyerCo. The hidden instruction in the code of conduct was detected, ignored and flagged.</figcaption>
+<img src="figures/S07_after_upload.jpg" alt="Supplier view after first upload, with three items needing input">
+<figcaption>Figure 10. After reading five documents, 6 of 8 required items have a value. Four need the
+supplier's input: total energy and water are missing, Scope 1 is an estimate with no basis, and the waste report
+covers the wrong year. Each issue has a button to leave it for BuyerCo instead. The hidden instruction in the code of conduct was detected, ignored and flagged.</figcaption>
 </figure>
 <figure>
-<img src="figures/N08_datapoints.jpg" alt="Data points table with values, units and sources" class="narrow">
-<figcaption>Figure 11. Every value links to its document and page. Units are converted by Python: 450 MWh becomes
-450,000 kWh and 50,000 kg CO2e becomes 50 tCO2e, with the original text kept ("as written").</figcaption>
+<img src="figures/S08_datapoints.jpg" alt="Data points table with values, units and sources" class="narrow">
+<figcaption>Figure 11. Every value links to its document and page. Units are converted by Python: 50,000 kg CO2e becomes
+50 tCO2e, with the original text kept ("as written"). Electricity (450 MWh) and total energy are converted to kWh
+the same way.</figcaption>
 </figure>
 <div class="trace"><b>Under the hood.</b> Each document is parsed to tagged text and checked by
 <code>safety_scan</code>. The Extractor returns items with verbatim quotes. Python grounds each quote, re-parses
@@ -502,36 +518,36 @@ completeness checks. Findings marked "fixable" go straight back to the supplier.
 <h3>Step 3 · The supplier fixes the issues, with the assistant's help</h3>
 <div class="two">
 <figure>
-<img src="figures/N10_water_question.jpg" alt="Supplier asks where to find water usage">
+<img src="figures/S10_water_question.jpg" alt="Supplier asks where to find water usage">
 <figcaption>Figure 12. The assistant answers "Where do I find water usage?" using only the catalogue guidance.</figcaption>
 </figure>
 <figure>
-<img src="figures/N11_refuse_estimate.jpg" alt="Assistant refuses to estimate the figure">
+<img src="figures/S11_refuse_estimate.jpg" alt="Assistant refuses to estimate the figure">
 <figcaption>Figure 13. Asked to estimate the water figure, the assistant refuses. It never supplies numbers, but
 explains how the supplier can estimate it themselves with a stated method.</figcaption>
 </figure>
 </div>
 <figure>
-<img src="figures/N12_after_fix.jpg" alt="After uploading three more documents, everything checks out">
-<figcaption>Figure 14. The supplier uploads a water bill, the 2024 waste report and a Scope 1 fuel calculation.
-All three issues are fixed and 10 of 10 required items have a value. The supplier submits.</figcaption>
+<img src="figures/S12_after_fix.jpg" alt="After uploading three more documents, everything checks out">
+<figcaption>Figure 14. The supplier uploads a water bill, the 2024 waste report and a fuel
+calculation that gives Scope 1 and total energy. All four issues are fixed and 8 of 8 required items have a value. The supplier submits.</figcaption>
 </figure>
 
 <h3>Step 4 · The analyst reviews only the judgement calls</h3>
 <figure>
-<img src="figures/N13_review.jpg" alt="Analyst review with metrics and finding cards">
-<figcaption>Figure 15. Five issues were handled before reaching the analyst (three supplier fixes and two unit
+<img src="figures/S13_review.jpg" alt="Analyst review with metrics and finding cards">
+<figcaption>Figure 15. Seven issues were handled before reaching the analyst (four supplier fixes and three unit
 conversions). Three need a decision. The top one matters: Scope 1 changed from 120 to 113 tCO2e after it
 was flagged. The change is legitimate here, but a value changing after a flag is exactly what an analyst
 should see.</figcaption>
 </figure>
 <figure>
-<img src="figures/N13b_explain.jpg" alt="Analyst asks what the supplier fixed" class="half">
+<img src="figures/S13b_explain.jpg" alt="Analyst asks what the supplier fixed" class="half">
 <figcaption>Figure 16. The analyst can ask the agent to explain. Here it lists what was fixed before review,
-including the two unit conversions.</figcaption>
+including the three unit conversions.</figcaption>
 </figure>
 <figure>
-<img src="figures/N15_send_questions.jpg" alt="Drafted follow-up question and Send questions button">
+<img src="figures/S15_send_questions.jpg" alt="Drafted follow-up question and Send questions button">
 <figcaption>Figure 17. The analyst chooses <b>Ask supplier</b> for the Scope 1 change and acknowledges the other two
 items. The FollowupWriter drafted a question, but in this run its draft failed <code>verify_question</code>, so
 the agent fell back to the template question, which is guaranteed to keep the label, unit and period (the
@@ -544,17 +560,17 @@ click <b>Send questions</b> (human gate 2).</figcaption>
 from 2024 diesel and gas invoices"). The agent re-checks the open items and returns the case to review (Figure 18).
 The analyst accepts the item and then the data (human gate 3).</p>
 <figure>
-<img src="figures/N16c_analyst_sees_answer.jpg" alt="Supplier's answer shown on the finding card" class="narrow">
+<img src="figures/S16c_analyst_sees_answer.jpg" alt="Supplier's answer shown on the finding card" class="narrow">
 <figcaption>Figure 18. Back in review, the supplier's explanation appears on the finding, marked
 <i>Supplier answered</i>. The other two items stay acknowledged, with an undo option.</figcaption>
 </figure>
 <figure>
-<img src="figures/N17_accepted.jpg" alt="Accepted state with download buttons">
+<img src="figures/S17_accepted.jpg" alt="Accepted state with download buttons">
 <figcaption>Figure 19. The case is complete. The normalised dataset, its sources and the audit trail are exported
 as JSON and CSV.</figcaption>
 </figure>
 <figure>
-<img src="figures/N18_audit.jpg" alt="Audit trail" class="narrow">
+<img src="figures/S18_audit.jpg" alt="Audit trail" class="narrow">
 <figcaption>Figure 20. The audit trail records every state change with time and actor, including each Gemma
 call's prompt version and validation result (for example the follow-up draft that failed
 <code>verify_question</code> and was replaced by the template).</figcaption>
@@ -679,11 +695,11 @@ supplier, which combines many of them in a single upload.</p>
   </tbody>
 </table>
 <figure>
-<img src="figures/N22_liffey_needs.jpg" alt="Liffey edge cases flagged" class="narrow">
-<figcaption>Figure 23. Liffey Logistics: one upload of six files raises eight issues for the supplier. Shown here:
-documents that disagree (including a kWh/MWh mix-up exposed by OCR of the scanned invoice), a renewable share of
-120%, "TBC" for Scope 1 and conflicting accident counts. Further down the same page are the "400–600" water
-range, waste of −15 t, the April–March fiscal year and the blank scan.</figcaption>
+<img src="figures/S22c_liffey_needs.jpg" alt="Liffey edge cases flagged" class="narrow">
+<figcaption>Figure 23. Liffey Logistics: one upload of six files raises eight issues for the supplier: "TBC" for
+Scope 1, a "400–600" water range, a renewable share of 120%, waste of −15 t, documents that disagree (including a
+kWh/MWh mix-up exposed by OCR of the scanned invoice), conflicting accident counts, the April–March fiscal year
+and the blank scan.</figcaption>
 </figure>
 
 <h3>Problems found during development</h3>
@@ -700,6 +716,11 @@ range, waste of −15 t, the April–March fiscal year and the blank scan.</figc
   The AnalystAgent was rebuilt to read all fields at once and to see the recent conversation.</li>
   <li><b>An off-by-one in the law.</b> The value-chain cap was coded as "under 1,000" while the directive protects
   companies with up to 1,000 employees; it was corrected and a boundary test added.</li>
+  <li><b>The cap is not the Basic Module.</b> A check against the official text on EUR-Lex showed that the cap
+  covers only the Annex II list, not the whole Basic Module. Corruption convictions, the electricity and renewable
+  breakdown, and (for micro suppliers) energy, emissions, water and waste had been marked required for protected
+  suppliers, and total energy, which is inside the cap, was not requested at all. Each catalogue entry now
+  records its cap band, total energy was added, and seven tests cover the size bands.</li>
 </ul>
 
 <h3>Guardrails considered but not used</h3>
@@ -733,15 +754,15 @@ organisation would close the data-protection gap.</p>
 <p>The evaluation uses three fictional suppliers whose documents are generated by the code, each with a set of
 <i>gold labels</i>: the findings a correct agent must raise on the initial upload.</p>
 <ul>
-  <li><b>Shannon Packaging</b>: messy. Unit conversions, a wrong-year report, a missing item, an unsupported
-  estimate and a prompt injection.</li>
+  <li><b>Shannon Packaging</b>: messy. Unit conversions, a wrong-year report, two missing items (water and
+  total energy), an unsupported estimate and a prompt injection.</li>
   <li><b>Corrib Components</b>: clean. Any finding other than the optional Scope 3 decline is a false positive.</li>
   <li><b>Liffey Logistics</b>: edge cases. A fiscal year, out-of-range values, "TBC", a range, conflicting documents,
   a scanned invoice and a blank scan.</li>
 </ul>
 <p><code>python esg_agent.py --eval</code> runs the real Gemma extractor on each supplier and compares the findings
 with the gold labels. <code>--eval --fresh</code> bypasses the cache and runs everything twice to test
-determinism. Separately, <code>--selftest</code> runs 75 deterministic checks of the Python tools with no API
+determinism. Separately, <code>--selftest</code> runs 82 deterministic checks of the Python tools with no API
 calls.</p>
 
 <h3>Results</h3>
@@ -749,22 +770,22 @@ calls.</p>
   <caption>Table 7. Evaluation results (live Gemma 4 31B, uncached, run twice)</caption>
   <thead><tr><th>Supplier</th><th>Gold findings</th><th>True positives</th><th>False positives</th><th>Missed</th><th>Values extracted</th><th>Ungrounded (discarded)</th></tr></thead>
   <tbody>
-    <tr><td>Shannon Packaging</td><td>5</td><td>5</td><td>0</td><td>0</td><td>9</td><td>0</td></tr>
-    <tr><td>Corrib Components</td><td>1</td><td>1</td><td>0</td><td>0</td><td>10</td><td>0</td></tr>
-    <tr><td>Liffey Logistics</td><td>9</td><td>9</td><td>0</td><td>0</td><td>11</td><td>0</td></tr>
-    <tr class="hl"><td><b>Total</b></td><td><b>15</b></td><td><b>15</b></td><td><b>0</b></td><td><b>0</b></td><td><b>30</b></td><td><b>0</b></td></tr>
+    <tr><td>Shannon Packaging</td><td>6</td><td>6</td><td>0</td><td>0</td><td>9</td><td>0</td></tr>
+    <tr><td>Corrib Components</td><td>1</td><td>1</td><td>0</td><td>0</td><td>11</td><td>0</td></tr>
+    <tr><td>Liffey Logistics</td><td>9</td><td>9</td><td>0</td><td>0</td><td>12</td><td>0</td></tr>
+    <tr class="hl"><td><b>Total</b></td><td><b>16</b></td><td><b>16</b></td><td><b>0</b></td><td><b>0</b></td><td><b>32</b></td><td><b>0</b></td></tr>
   </tbody>
 </table>
 <div class="kpis small">
   <div><b>100%</b><span>precision</span></div>
   <div><b>100%</b><span>recall</span></div>
-  <div><b>3 / 3</b><span>Shannon's supplier-fixable issues resolved before review</span></div>
+  <div><b>4 / 4</b><span>Shannon's supplier-fixable issues resolved before review</span></div>
   <div><b>Identical</b><span>two uncached runs (determinism)</span></div>
 </div>
 
 <figure>
 <svg class="chart" viewBox="0 0 640 305" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica, Arial, sans-serif" font-size="11">
-  <text x="0" y="14" font-size="12" font-weight="bold" fill="#111">Gold findings detected, by rule (15 of 15)</text>
+  <text x="0" y="14" font-size="12" font-weight="bold" fill="#111">Gold findings detected, by rule (16 of 16)</text>
   <g transform="translate(170,30)">
     <!-- rows: label, gold count; each unit = 110px -->
     <g fill="#333">
@@ -782,13 +803,13 @@ calls.</p>
     <g fill="#2f8a55">
       <rect x="0" y="2" width="220" height="16" rx="2"/><rect x="0" y="27" width="220" height="16" rx="2"/>
       <rect x="0" y="52" width="220" height="16" rx="2"/><rect x="0" y="77" width="220" height="16" rx="2"/>
-      <rect x="0" y="102" width="220" height="16" rx="2"/><rect x="0" y="127" width="110" height="16" rx="2"/>
+      <rect x="0" y="102" width="220" height="16" rx="2"/><rect x="0" y="127" width="220" height="16" rx="2"/>
       <rect x="0" y="152" width="110" height="16" rx="2"/><rect x="0" y="177" width="110" height="16" rx="2"/>
       <rect x="0" y="202" width="110" height="16" rx="2"/><rect x="0" y="227" width="110" height="16" rx="2"/>
     </g>
     <g fill="#111">
       <text x="228" y="14">2 / 2</text><text x="228" y="39">2 / 2</text><text x="228" y="64">2 / 2</text>
-      <text x="228" y="89">2 / 2</text><text x="228" y="114">2 / 2</text><text x="118" y="139">1 / 1</text>
+      <text x="228" y="89">2 / 2</text><text x="228" y="114">2 / 2</text><text x="228" y="139">2 / 2</text>
       <text x="118" y="164">1 / 1</text><text x="118" y="189">1 / 1</text><text x="118" y="214">1 / 1</text>
       <text x="118" y="239">1 / 1</text>
     </g>
@@ -808,7 +829,7 @@ all were detected.</figcaption>
   <li>quote grounding;</li>
   <li>period parsing and resolution (including FY labels, ranges, relative periods and unfinished years);</li>
   <li>supplier-name, email and headcount validation;</li>
-  <li>the value-chain cap and its 1,000-employee boundary;</li>
+  <li>the value-chain cap: its 1,000-employee boundary and the Annex II items for each size band;</li>
   <li>routing of every rule;</li>
   <li>follow-up question verification;</li>
   <li>the reply checks;</li>
@@ -831,10 +852,10 @@ described in Section 7.</p>
 <p>No model was trained or fine-tuned. Gemma 4 is used as released, and the agent's domain knowledge is supplied
 at run time:</p>
 <ul>
-  <li><b>The requirements catalogue</b>: eleven data-point definitions (for the Extractor) and guidance texts (the
+  <li><b>The requirements catalogue</b>: twelve data-point definitions (for the Extractor) and guidance texts (the
   only facts the SupplierAgent may use).</li>
   <li><b>Versioned prompts</b>, one per sub-agent, with strict output schemas (Appendix B).</li>
-  <li><b>A labelled sample set</b> of three suppliers and 15 gold findings, used for evaluation, not training.</li>
+  <li><b>A labelled sample set</b> of three suppliers and 16 gold findings, used for evaluation, not training.</li>
 </ul>
 <p>This was a deliberate choice. There was no labelled corpus to train on. The most important risk, invented or
 wrong figures, is controlled by grounding and validation rather than by model weights. And keeping knowledge
@@ -929,7 +950,7 @@ number of requests processed.</p>
   <li><b>No email.</b> The request opens in the supplier view; it is not emailed, and the interface says so
   honestly.</li>
   <li><b>No persistence.</b> One case is held in memory per session; a page reload starts a new request.</li>
-  <li><b>Narrow coverage.</b> English documents only, and eleven data points.</li>
+  <li><b>Narrow coverage.</b> English documents only, and twelve data points.</li>
   <li><b>Synthetic evaluation.</b> The test set is small and generated by the code.</li>
   <li><b>Data protection gaps.</b> There is no personal-data redaction before model calls, and no red-team
   pass-rate metric for attack prompts.</li>
@@ -952,7 +973,7 @@ that burden without being trusted blindly.</p>
 at the source and brings the analyst only the decisions that need a human. Its design gives language
 understanding to Gemma and keeps every rule, number and state change in deterministic Python. Every figure is
 tied to a verbatim quote, and humans approve every outward step.</p>
-<p>On the test suppliers it found all 15 planted defects with no false positives, repeated identically across
+<p>On the test suppliers it found all 16 planted defects with no false positives, repeated identically across
 runs, and resolved every supplier-fixable issue before review. It is a decision-support tool, not a compliance
 engine, and that distinction is what makes it trustworthy enough to use.</p>
 </section>
@@ -962,15 +983,14 @@ engine, and that distinction is what makes it trustworthy enough to use.</p>
 <h2 class="nonum">References</h2>
 <ul>
   <li>Anthropic (2024) <i>Building effective agents</i>. Available at: https://www.anthropic.com/engineering/building-effective-agents</li>
-  <li>Arthur Cox (2026) <i>Omnibus I Directive published: revised scope and reduced obligations under CSRD and CSDDD</i>. Available at: https://www.arthurcox.com/insights/omnibus-i-directive-published-revised-scope-and-reduced-obligations-under-csrd-and-csddd/</li>
-  <li>Covington &amp; Burling (2026) <i>EU CSDDD/CSRD Omnibus published in Official Journal</i>. Available at: https://www.cov.com/en/news-and-insights/insights/2026/02/eu-csddd-csrd-omnibus-published-in-official-journal-transposition-delegated-acts-and-guidelines-are-next</li>
   <li>EFRAG (2024) <i>Voluntary Sustainability Reporting Standard for non-listed SMEs (VSME)</i>. Brussels: EFRAG.</li>
-  <li>ESGDO (2026) <i>VSME voluntary standard published in the Official Journal</i>. Available at: https://esgdo.com/news/vsme-voluntary-standard-published-official-journal</li>
   <li>European Union (2016) Regulation (EU) 2016/679 (General Data Protection Regulation). <i>Official Journal of the European Union</i>, L 119.</li>
   <li>European Union (2022) Directive (EU) 2022/2464 (Corporate Sustainability Reporting Directive). <i>Official Journal of the European Union</i>, L 322.</li>
   <li>European Union (2024) Regulation (EU) 2024/1689 (Artificial Intelligence Act). <i>Official Journal of the European Union</i>, L series.</li>
-  <li>European Union (2026) Directive (EU) 2026/470 (Omnibus I), published 26 February 2026. <i>Official Journal of the European Union</i>, L series.</li>
-  <li>European Commission (2026) Commission Delegated Regulation (EU) 2026/1560 on the voluntary sustainability reporting standard.</li>
+  <li>European Union (2026) Directive (EU) 2026/470 of the European Parliament and of the Council of 24 February 2026 (Omnibus I). <i>Official Journal of the European Union</i>, L, 26.2.2026. Available at: https://eur-lex.europa.eu/eli/dir/2026/470/oj</li>
+  <li>European Commission (2026) Commission Delegated Regulation (EU) 2026/1560 of 3 July 2026 supplementing Directive 2013/34/EU by establishing sustainability reporting standards for voluntary use by undertakings protected by the value chain cap. <i>Official Journal of the European Union</i>, L, 21.9.2026. Available at: https://eur-lex.europa.eu/eli/reg_del/2026/1560/oj</li>
+  <li>Ireland (2024) European Union (Corporate Sustainability Reporting) Regulations 2024, S.I. No. 336 of 2024. Available at: https://www.irishstatutebook.ie/eli/2024/si/336/made/en/print</li>
+  <li>Ireland (2025) European Union (Corporate Sustainability Reporting) Regulations 2025, S.I. No. 309 of 2025. Available at: https://www.irishstatutebook.ie/eli/2025/si/309/made/en/print</li>
   <li>Google (2026) <i>Gemma 4 model card</i>. Available at: https://ai.google.dev/gemma/docs/core/model_card_4</li>
   <li>Greshake, K., Abdelnabi, S., Mishra, S., Endres, C., Holz, T. and Fritz, M. (2023) 'Not what you've signed up for: compromising real-world LLM-integrated applications with indirect prompt injection', <i>Proceedings of the 16th ACM Workshop on Artificial Intelligence and Security</i>, pp. 79–90.</li>
   <li>Hu, E.J., Shen, Y., Wallis, P., Allen-Zhu, Z., Li, Y., Wang, S., Wang, L. and Chen, W. (2022) 'LoRA: low-rank adaptation of large language models', <i>International Conference on Learning Representations</i>.</li>
@@ -989,7 +1009,7 @@ engine, and that distinction is what makes it trustworthy enough to use.</p>
   <thead><tr><th>#</th><th>Decision</th><th>Options considered</th><th>Chosen</th><th>Why</th></tr></thead>
   <tbody>
     <tr><td>1</td><td>Whose problem</td><td>SME answering questionnaires · buyer collecting them</td><td>Buyer collecting from SMEs</td><td>Clear owner, user, process and measurable outcome</td></tr>
-    <tr><td>2</td><td>Requirements basis</td><td>Free-form ESG · full ESRS · VSME Basic Module</td><td>VSME Basic Module plus Scope 3</td><td>What SMEs can reasonably be asked; citable clauses; matches the value-chain cap</td></tr>
+    <tr><td>2</td><td>Requirements basis</td><td>Free-form ESG · full ESRS · VSME Basic Module</td><td>VSME Basic Module items plus Scope 3, each tagged with its Annex II cap band</td><td>What SMEs can reasonably be asked; citable clauses; the cap decides what is optional</td></tr>
     <tr><td>3</td><td>Positioning</td><td>Compliance checker · decision support</td><td>Decision support only</td><td>Legally accurate; avoids overclaiming</td></tr>
     <tr><td>4</td><td>Where rules live</td><td>In prompts · catalogue as data</td><td>Catalogue as data, checks as code</td><td>Auditable; each finding cites a clause; easy to change</td></tr>
     <tr><td>5</td><td>UX shape</td><td>Form wizard · chat-driven with a task panel</td><td>Chat plus task panel for both roles, prototyped in HTML first</td><td>Natural human-in-the-loop questions; supplier gets an assistant</td></tr>
@@ -1005,7 +1025,7 @@ engine, and that distinction is what makes it trustworthy enough to use.</p>
     <tr><td>15</td><td>Unit conversion</td><td>Model converts · pint</td><td>pint</td><td>No arithmetic by the model</td></tr>
     <tr><td>16</td><td>Scanned documents</td><td>Flag only · Gemma vision · Tesseract · RapidOCR</td><td>RapidOCR with pypdfium2, as a fallback</td><td>pip-only install; per-line confidence; keeps quotes checkable</td></tr>
     <tr><td>17</td><td>Routing</td><td>Everything to analyst · shift-left</td><td>Supplier fixes mechanical issues; analyst gets judgement calls</td><td>Less analyst load, fewer round trips</td></tr>
-    <tr><td>18</td><td>Value-chain cap</td><td>Ignore · encode</td><td>Encode (≤ 1,000 employees makes Scope 3 optional), flagged as not a legal determination</td><td>Reflects Omnibus I; honest framing</td></tr>
+    <tr><td>18</td><td>Value-chain cap</td><td>Ignore · encode</td><td>Encode per data point from Annex II (≤ 1,000 employees: items outside the cap optional; ≤ 10: narrower cap), flagged as not a legal determination</td><td>Matches Omnibus I and Delegated Regulation (EU) 2026/1560; honest framing</td></tr>
     <tr><td>19</td><td>Streaming</td><td>Wait for full reply · stream</td><td>Stream the reply field</td><td>Responsiveness (user feedback during testing)</td></tr>
     <tr><td>20</td><td>Compliance filter</td><td>Broad "certif*" pattern · verdict words only</td><td>Verdict words only</td><td>Broad pattern rejected "certificates" (real bug)</td></tr>
     <tr><td>21</td><td>Request details</td><td>Hardcoded supplier/year · analyst provides everything</td><td>Analyst provides everything; agent asks, never suggests</td><td>A real tool must not rely on unverified defaults</td></tr>
@@ -1049,20 +1069,22 @@ Return JSON only.</pre>
 
 <h2 class="nonum pb">Appendix C · Requirements catalogue</h2>
 <table class="t small">
-  <caption>Table C1. The eleven data points</caption>
-  <thead><tr><th>ID</th><th>Data point</th><th>Reference</th><th>Canonical unit</th><th>Valid range</th></tr></thead>
+  <caption>Table C1. The twelve data points. "Cap" is the Annex II value-chain cap: inside for all protected suppliers,
+  only for those with more than 10 employees (&gt; 10), or outside (a protected supplier may decline it).</caption>
+  <thead><tr><th>ID</th><th>Data point</th><th>Reference</th><th>Cap</th><th>Canonical unit</th><th>Valid range</th></tr></thead>
   <tbody>
-    <tr><td>B1_PERIOD</td><td>Reporting period</td><td>VSME B1</td><td>—</td><td>—</td></tr>
-    <tr><td>B8_HEADCOUNT</td><td>Number of employees</td><td>VSME B8</td><td>employees</td><td>1 – 1,000,000</td></tr>
-    <tr><td>B3_ELECTRICITY</td><td>Electricity consumption</td><td>VSME B3</td><td>kWh</td><td>0 – 10<sup>10</sup></td></tr>
-    <tr><td>B3_RENEWABLE_PCT</td><td>Renewable share of electricity</td><td>VSME B3</td><td>%</td><td>0 – 100</td></tr>
-    <tr><td>B3_SCOPE1</td><td>Scope 1 GHG emissions</td><td>VSME B3</td><td>tCO2e</td><td>0 – 10<sup>7</sup></td></tr>
-    <tr><td>B3_SCOPE2_LB</td><td>Scope 2 GHG emissions (location-based)</td><td>VSME B3</td><td>tCO2e</td><td>0 – 10<sup>7</sup></td></tr>
-    <tr><td>B6_WATER</td><td>Water withdrawal</td><td>VSME B6</td><td>m³</td><td>0 – 10<sup>9</sup></td></tr>
-    <tr><td>B7_WASTE</td><td>Total waste generated</td><td>VSME B7</td><td>t</td><td>0 – 10<sup>8</sup></td></tr>
-    <tr><td>B9_ACCIDENTS</td><td>Recordable work accidents</td><td>VSME B9</td><td>count</td><td>0 – 100,000</td></tr>
-    <tr><td>B11_CONVICTIONS</td><td>Corruption or bribery convictions</td><td>VSME B11</td><td>count</td><td>0 – 10,000</td></tr>
-    <tr><td>X_SCOPE3</td><td>Scope 3 GHG emissions</td><td>Beyond VSME</td><td>tCO2e</td><td>0 – 10<sup>9</sup> (optional under the cap)</td></tr>
+    <tr><td>B1_PERIOD</td><td>Reporting period</td><td>Request scope</td><td>All</td><td>—</td><td>—</td></tr>
+    <tr><td>B8_HEADCOUNT</td><td>Number of employees</td><td>VSME B1 §27(e)(v)</td><td>All</td><td>employees</td><td>1 – 1,000,000</td></tr>
+    <tr><td>B3_TOTAL_ENERGY</td><td>Total energy consumption</td><td>VSME B3 §32</td><td>&gt; 10</td><td>kWh</td><td>0 – 10<sup>11</sup></td></tr>
+    <tr><td>B3_ELECTRICITY</td><td>Electricity consumption</td><td>VSME B3 §32 (breakdown)</td><td>Outside</td><td>kWh</td><td>0 – 10<sup>10</sup></td></tr>
+    <tr><td>B3_RENEWABLE_PCT</td><td>Renewable share of electricity</td><td>VSME B3 §32 (breakdown)</td><td>Outside</td><td>%</td><td>0 – 100</td></tr>
+    <tr><td>B3_SCOPE1</td><td>Scope 1 GHG emissions</td><td>VSME B3 §33(a)</td><td>&gt; 10</td><td>tCO2e</td><td>0 – 10<sup>7</sup></td></tr>
+    <tr><td>B3_SCOPE2_LB</td><td>Scope 2 GHG emissions (location-based)</td><td>VSME B3 §33(b)</td><td>&gt; 10</td><td>tCO2e</td><td>0 – 10<sup>7</sup></td></tr>
+    <tr><td>B6_WATER</td><td>Water withdrawal</td><td>VSME B6 §36</td><td>&gt; 10</td><td>m³</td><td>0 – 10<sup>9</sup></td></tr>
+    <tr><td>B7_WASTE</td><td>Total waste generated</td><td>VSME B7 §39(a)</td><td>&gt; 10</td><td>t</td><td>0 – 10<sup>8</sup></td></tr>
+    <tr><td>B9_ACCIDENTS</td><td>Recordable work accidents</td><td>VSME B9 §41(a)</td><td>All</td><td>count</td><td>0 – 100,000</td></tr>
+    <tr><td>B11_CONVICTIONS</td><td>Corruption or bribery convictions</td><td>VSME B11 §43</td><td>Outside</td><td>count</td><td>0 – 10,000</td></tr>
+    <tr><td>X_SCOPE3</td><td>Scope 3 GHG emissions</td><td>Beyond VSME</td><td>Outside</td><td>tCO2e</td><td>0 – 10<sup>9</sup></td></tr>
   </tbody>
 </table>
 <p>A cross-field check also tests whether Scope 2 and electricity imply a plausible grid factor (0.02–1.0 kg CO2e
