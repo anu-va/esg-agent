@@ -22,8 +22,10 @@ HOW TO RUN (this file is self-contained: it needs no other project files)
     (into ./sample_docs next to this file); results go to ./exports.
 
     1. Install the packages:
-        pip install streamlit openai pydantic pint pypdf python-docx openpyxl fpdf2 python-dotenv
+        pip install "streamlit>=1.50" openai pydantic pint pypdf python-docx openpyxl fpdf2 pillow python-dotenv
         pip install rapidocr onnxruntime pypdfium2
+       Streamlit 1.50 or newer is needed: the UI uses st.container(horizontal=True) and width="stretch",
+       which older versions do not have. Tested on Streamlit 1.50 and 1.68.
        The second line is only for OCR of scanned PDFs/photos. If it fails to install (OCR packages
        can lag behind the newest Python), skip it: the agent still runs and flags scans as unreadable.
 
@@ -46,7 +48,7 @@ HOW TO RUN (this file is self-contained: it needs no other project files)
 
     Google Colab (Python 3.12): upload this file, add GOOGLE_API_KEY in the Secrets panel (key icon,
     turn on "Notebook access"), then run in a cell:
-        !pip install -q streamlit openai pydantic pint pypdf python-docx openpyxl fpdf2 python-dotenv
+        !pip install -q "streamlit>=1.50" openai pydantic pint pypdf python-docx openpyxl fpdf2 pillow python-dotenv
         !pip install -q rapidocr onnxruntime pypdfium2
         import os; from google.colab import userdata
         os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")
@@ -198,9 +200,10 @@ def _colab_secret(name: str) -> str:
         return ""
 
 
-OPENROUTER_API_KEY = _real_key(os.getenv("OPENROUTER_API_KEY"))
+# >>> API KEY PLACEHOLDER: put your key in .env, or replace the text below <<<
+OPENROUTER_API_KEY = _real_key(os.getenv("OPENROUTER_API_KEY", "YOUR_OPENROUTER_API_KEY_HERE"))
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-GOOGLE_API_KEY = (_real_key(os.getenv("GOOGLE_API_KEY")) or _real_key(os.getenv("GEMINI_API_KEY"))
+GOOGLE_API_KEY = (_real_key(os.getenv("GOOGLE_API_KEY", "YOUR_GOOGLE_API_KEY_HERE")) or _real_key(os.getenv("GEMINI_API_KEY"))
                   or _colab_secret("GOOGLE_API_KEY") or _colab_secret("GEMINI_API_KEY"))
 GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"   # Google's OpenAI-compatible API
 _forced = os.getenv("LLM_PROVIDER", "").strip().lower()
@@ -713,7 +716,7 @@ INJECTION_PATTERNS = [
 # ---- safety scan (Safeguard 10) and supplier name --------------------------
 
 def safety_scan(text: str) -> Optional[str]:
-    """Safeguard 8: find instruction-like text addressed to an AI. Returns the matched line."""
+    """Safeguard 10: find instruction-like text addressed to an AI. Returns the matched line."""
     for line in text.splitlines():
         low = normalise_text(line)
         if any(re.search(p, low) for p in INJECTION_PATTERNS):
@@ -1143,7 +1146,7 @@ def merge_findings(case: Case) -> None:
 # ---- follow-up questions: template and check (Safeguard 8) -----------------
 
 def verify_question(question: str, dp: Optional[DataPoint], years: set[int] | frozenset[int]) -> bool:
-    """Safeguard 7: a generated follow-up must keep the data point, unit and period (`years`)."""
+    """Safeguard 8: a generated follow-up must keep the data point, unit and period (`years`)."""
     q = normalise_text(question)
     if not q.endswith("?") and "please" not in q:
         return False
