@@ -113,9 +113,10 @@ def view() -> dict[str, Any]:
             "contact": r.contact, "sentAt": r.sent_at, "capApplies": r.cap_applies, "nextField": nxt,
             "required": len(r.required_ids), "optional": len(r.optional_ids),
             "optionalLabels": [CATALOGUE[i].label for i in r.optional_ids],
+            "beyondCapLabels": [CATALOGUE[i].label for i in r.beyond_cap_ids],
+            "capSummary": ea.cap_summary(r) if r.headcount else None,
             "items": [{"id": i, "label": CATALOGUE[i].label, "ref": CATALOGUE[i].vsme_ref,
-                       "requirement": ("Optional · may decline" if i in r.optional_ids and CATALOGUE[i].beyond_vsme
-                                       else "If applicable" if i in r.optional_ids else "Required")}
+                       "requirement": ea.requirement_label(r, i)}
                       for i in r.required_ids + r.optional_ids],
         },
         "rows": {"analyst": rows(c, True), "supplier": rows(c, False)},

@@ -1,4 +1,4 @@
-streamlit>=1.50
+streamlit>=1.50,<2  # 1.50 is the last release for Python 3.9 (macOS default python3); tested on 1.50 and 1.68
 openai>=1.40
 pydantic>=2.7
 pint>=0.24

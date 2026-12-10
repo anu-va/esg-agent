@@ -1,4 +1,5 @@
 metric,value,unit,year
+Total energy consumption (electricity + fuels),"9,800",MWh,2024
 Electricity consumption,"1,250",kWh,2024
 Renewable electricity share,120,%,2024
 Scope 1 emissions,TBC,tCO2e,2024

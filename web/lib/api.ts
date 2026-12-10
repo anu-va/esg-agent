@@ -61,6 +61,8 @@ export interface CaseView {
     required: number;
     optional: number;
     optionalLabels: string[];
+    beyondCapLabels: string[];
+    capSummary: string | null;
     items: { id: string; label: string; ref: string; requirement: string }[];
   };
   rows: Record<Who, Row[]>;
