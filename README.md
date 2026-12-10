@@ -13,11 +13,13 @@ files to upload (with download buttons, so no copy of `sample_docs/` is needed) 
 The main walkthrough uses Shannon; Liffey (edge cases) and Corrib (clean control) are offered as extras.
 Start with them hidden with `DEMO_TIPS=0`.
 
-Gemma 4 31B (via OpenRouter) reads documents and writes text. Python decides everything else.
+Gemma 4 31B (via OpenRouter or Google AI Studio) reads documents and writes text. Python decides everything else.
 
 ## Run
 
-You need Python 3.9 or newer and an [OpenRouter API key](https://openrouter.ai/keys).
+You need Python 3.9 or newer and one API key: an [OpenRouter key](https://openrouter.ai/keys) or a
+[Google AI Studio key](https://aistudio.google.com/apikey) (`GOOGLE_API_KEY`, the same key Colab's Secrets panel uses).
+With both set, OpenRouter is used; `LLM_PROVIDER=google` forces Google.
 
 - **Python:** the `python3` that ships with macOS (3.9) works. On Windows, install Python from
   [python.org](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"** in the installer.
@@ -61,6 +63,23 @@ Environment flags:
 - `DEMO_OFFLINE=1` replays cached Gemma responses only and makes no network calls.
 - `DEMO_FIXTURE=1` replays fixture extractions for the Shannon documents, for UI testing without a key.
 - `ESG_TODAY=YYYY-MM-DD` fixes "today" for resolving relative periods (tests, reproducible runs).
+
+## Google Colab
+
+Upload or clone the folder (run the file itself, not pasted cells: it finds its folders from its own path).
+Add `GOOGLE_API_KEY` in Colab's **Secrets** panel, then:
+
+```python
+!pip install -q -r requirements.txt
+import os; from google.colab import userdata
+os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")
+!python esg_agent.py --selftest      # no API calls
+!python esg_agent.py --eval          # Gemma on the 3 sample suppliers
+```
+
+The Streamlit app runs in Colab too (`!streamlit run esg_agent.py &`) but needs a tunnel (e.g. cloudflared) to open.
+Through Google, Gemma's JSON output may not be schema-enforced; the agent then puts the schema in the prompt and
+relies on its Pydantic validation and retry, so expect slightly more retries and results that differ from OpenRouter's.
 
 ## Next.js frontend (optional)
 

@@ -3,7 +3,7 @@
     Windows:  double-click start.bat   (or: py start.py)
     macOS:    double-click start.command (or: python3 start.py)
 
-First run: creates .venv, installs requirements, asks for the OpenRouter key, then opens the app.
+First run: creates .venv, installs requirements, asks for an OpenRouter or Google AI Studio key, then opens the app.
 Later runs skip straight to the app (and reinstall only if requirements.txt changed).
 Uses only the standard library so it runs before anything is installed.
 """
@@ -26,7 +26,8 @@ STAMP = VENV / ".requirements.sha256"
 ENV_FILE = ROOT / ".env"
 ENV_EXAMPLE = ROOT / ".env.example"
 KEY_NAME = "OPENROUTER_API_KEY"
-KEY_PLACEHOLDER = "YOUR_OPENROUTER_API_KEY_HERE"
+GOOGLE_KEY_NAME = "GOOGLE_API_KEY"
+KEY_PLACEHOLDERS = {"", "YOUR_OPENROUTER_API_KEY_HERE", "YOUR_GOOGLE_API_KEY_HERE"}
 
 
 def say(msg: str) -> None:
@@ -69,39 +70,47 @@ def ensure_requirements() -> None:
     STAMP.write_text(digest, encoding="utf-8")
 
 
-def current_key() -> str:
+def current_key(name: str = KEY_NAME) -> str:
     if not ENV_FILE.exists():
         return ""
     for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        if line.strip().startswith(KEY_NAME + "="):
+        if line.strip().startswith(name + "="):
             value = line.split("=", 1)[1].strip().strip('"').strip("'")
-            return "" if value == KEY_PLACEHOLDER else value
+            return "" if value in KEY_PLACEHOLDERS else value
     return ""
 
 
+def any_key() -> bool:
+    """An OpenRouter or Google key, in .env or already in the environment."""
+    return bool(current_key(KEY_NAME) or current_key(GOOGLE_KEY_NAME)
+                or os.getenv(KEY_NAME) or os.getenv(GOOGLE_KEY_NAME) or os.getenv("GEMINI_API_KEY"))
+
+
 def ensure_env() -> None:
-    if current_key():
+    if any_key():
         return
     if not ENV_FILE.exists():
         template = ENV_EXAMPLE.read_text(encoding="utf-8") if ENV_EXAMPLE.exists() else f"{KEY_NAME}=\n"
         ENV_FILE.write_text(template, encoding="utf-8")
     if not sys.stdin.isatty():
         return
-    say("OpenRouter API key")
-    print("Paste your key and press Enter (get one at https://openrouter.ai/keys).\n"
+    say("API key (OpenRouter or Google)")
+    print("Paste an OpenRouter key (https://openrouter.ai/keys) or a Google AI Studio key\n"
+          "(https://aistudio.google.com/apikey, starts with AIza) and press Enter.\n"
           "Or just press Enter to skip: the app still opens, but can't read documents until a key is set.")
     key = input("Key: ").strip()
     if not key:
         return
+    name = GOOGLE_KEY_NAME if key.startswith("AIza") else KEY_NAME
     lines = ENV_FILE.read_text(encoding="utf-8").splitlines()
     replaced = False
     for i, line in enumerate(lines):
-        if line.strip().startswith(KEY_NAME + "="):
-            lines[i], replaced = f"{KEY_NAME}={key}", True
+        if line.strip().startswith(name + "="):
+            lines[i], replaced = f"{name}={key}", True
     if not replaced:
-        lines.insert(0, f"{KEY_NAME}={key}")
+        lines.insert(0, f"{name}={key}")
     ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("Saved to .env (this file stays on your computer and is not shared).")
+    print(f"Saved as {name} in .env (this file stays on your computer and is not shared).")
 
 
 def free_port(start: int = 8501) -> int:

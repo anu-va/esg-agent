@@ -12,13 +12,13 @@ It is a DECISION-SUPPORT tool. It checks completeness, consistency and traceabil
 supplier data. It does not certify compliance and does not assess whether a supplier is
 "sustainable". All final decisions stay with the human reviewer.
 
-Foundational model: Gemma 4 (google/gemma-4-31b-it) via OpenRouter.
+Foundational model: Gemma 4 (google/gemma-4-31b-it) via OpenRouter, or via Google AI Studio (Gemini API).
 
 ------------------------------------------------------------------------------
 HOW TO RUN
 ------------------------------------------------------------------------------
     pip install -r requirements.txt
-    cp .env.example .env            # then put your key in OPENROUTER_API_KEY
+    cp .env.example .env            # then put your key in OPENROUTER_API_KEY or GOOGLE_API_KEY
     streamlit run esg_agent.py      # the app (analyst + supplier views)
 
     python esg_agent.py --selftest  # deterministic checks, no API calls
@@ -30,6 +30,13 @@ HOW TO RUN
     Flags (environment): DEMO_OFFLINE=1 replays cached Gemma responses only (no network);
     DEMO_FIXTURE=1 replays prepared extractions for UI testing without a key;
     ESG_TODAY=YYYY-MM-DD fixes "today" when resolving relative periods.
+    LLM_PROVIDER=openrouter|google picks the provider (default: OpenRouter if its key is set, else Google).
+
+    Google Colab: upload/clone the folder, then in a cell
+        !pip install -r requirements.txt
+        import os; from google.colab import userdata
+        os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")   # key from Colab's Secrets panel
+        !python esg_agent.py --eval
 
 ------------------------------------------------------------------------------
 ARCHITECTURE (one deterministic orchestrator + six narrow Gemma sub-agents)
@@ -54,11 +61,26 @@ ARCHITECTURE (one deterministic orchestrator + six narrow Gemma sub-agents)
     Stages: DRAFT -> SUPPLIER -> REVIEW -> (FOLLOWUP -> REVIEW)* -> ACCEPTED
 
 ------------------------------------------------------------------------------
+MODEL PROVIDERS (same Gemma 4 31B model, two ways to reach it; see §1 and §5)
+------------------------------------------------------------------------------
+    OpenRouter (OPENROUTER_API_KEY)   default. Inference hosts are pinned and the JSON schema is
+                                      enforced by the provider, so runs repeat exactly.
+    Google AI Studio (GOOGLE_API_KEY) for Colab / Gemini API keys. Called through Google's
+                                      OpenAI-compatible endpoint with the same request. If Google
+                                      refuses JSON-schema output or the system role for Gemma, the
+                                      client switches to "prompt JSON": the schema is written into
+                                      the prompt and Pydantic validation + retry decide, as always.
+    Which one runs: OpenRouter when its key is set, otherwise Google; LLM_PROVIDER forces one.
+    Both use the same prompts, validators and fallbacks; only the transport differs. Cached
+    responses are stored per model name, so OpenRouter and Google caches never mix.
+
+------------------------------------------------------------------------------
 HALLUCINATION SAFEGUARDS (see the report for discussion)
 ------------------------------------------------------------------------------
  1. Every extracted value must come with a quote that exists VERBATIM in the document.
  2. The number is re-parsed from that quote by Python; Gemma's number is never trusted alone.
- 3. Data point IDs, evidence labels and agent actions are closed lists (JSON schema enums).
+ 3. Data point IDs, evidence labels and agent actions are closed lists (JSON schema enums), checked
+    by Pydantic on every answer, also when a provider does not enforce the schema itself.
  4. "Not found" is allowed: the extractor simply leaves a data point out.
  5. No arithmetic or unit conversion by Gemma.
  6. Values a supplier types in chat must appear in the supplier's own (current or earlier) message.
@@ -71,8 +93,9 @@ HALLUCINATION SAFEGUARDS (see the report for discussion)
 10. Document text is wrapped as untrusted data; instruction-like text is flagged, never followed.
 11. Every value keeps its history (original -> flagged -> changed).
 12. Humans gate every outward step: sending the request, decisions, follow-ups, acceptance.
-13. Deterministic generation (temperature 0, fixed seed, pinned providers) + response cache + full
-    audit log (prompt version, input hash, validation result).
+13. Deterministic generation (temperature 0, fixed seed, pinned OpenRouter hosts) + response cache +
+    full audit log (prompt version, input hash, validation result). Through Google the hosts can't be
+    pinned (and the seed is dropped in prompt-JSON mode), so repeat runs may differ slightly.
 14. Scanned pages are read by deterministic OCR (not by Gemma), so quotes stay groundable; a value
     from a low-confidence OCR line is routed to the analyst to check against the original.
 15. Periods: years Gemma reports must appear in the analyst's message; a period that has not ended
@@ -85,7 +108,7 @@ FILE LAYOUT (each section only uses the ones above it)
     §2  Requirements catalogue the VSME data points, as data
     §3  Data models            Case (all state for one request), Request, Value, Finding, ...
     §4  Deterministic tools    grounding, numbers, units, periods, validators, finding rules
-    §5  Gemma client           schema-constrained, cached, retried calls to OpenRouter
+    §5  Gemma client           schema-constrained, cached, retried calls to OpenRouter or Google
     §6  Gemma sub-agents       Extractor, AnalystAgent, SupplierAgent, FollowupWriter,
                                PeriodReader, ReplyWriter
     §7  Document ingestion     uploaded files -> text chunks (OCR for scans)
@@ -121,15 +144,47 @@ from pydantic import BaseModel, Field, ValidationError
 # =============================================================================
 # §1  CONFIGURATION
 # =============================================================================
-# Paths, the model, and the settings that keep Gemma's output repeatable. Most can be overridden in .env.
+# Paths, the model, the provider (OpenRouter or Google) and its key, and the settings that keep Gemma's
+# output repeatable. Most can be overridden in .env or the environment.
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-# API key placeholder: put the real key in .env (never in this file).
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "YOUR_OPENROUTER_API_KEY_HERE")
+# API keys: put the real key in .env or the environment (never in this file). Either provider works:
+#   OPENROUTER_API_KEY  -> Gemma through OpenRouter (the default; pinned hosts, strict JSON schemas)
+#   GOOGLE_API_KEY      -> Gemma through Google AI Studio / the Gemini API (the key Colab's "Secrets" panel
+#                          offers; GEMINI_API_KEY is accepted too). In a Colab notebook the secret is read
+#                          directly; for `!python esg_agent.py` set os.environ["GOOGLE_API_KEY"] first.
+# LLM_PROVIDER=openrouter|google forces one; by default OpenRouter is used when its key is set, else Google.
+_KEY_PLACEHOLDERS = {"", "YOUR_OPENROUTER_API_KEY_HERE", "YOUR_GOOGLE_API_KEY_HERE"}
+
+
+def _real_key(value: Optional[str]) -> str:
+    """The key, or "" for a missing or placeholder value."""
+    value = (value or "").strip()
+    return "" if value in _KEY_PLACEHOLDERS else value
+
+
+def _colab_secret(name: str) -> str:
+    """A Colab notebook secret, when running inside Colab with access granted (else "")."""
+    try:
+        from google.colab import userdata  # type: ignore[import-not-found]
+        return _real_key(userdata.get(name))
+    except Exception:   # not in Colab, secret missing, or access not granted
+        return ""
+
+
+OPENROUTER_API_KEY = _real_key(os.getenv("OPENROUTER_API_KEY"))
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-GEMMA_MODEL = os.getenv("GEMMA_MODEL", "google/gemma-4-31b-it")
+GOOGLE_API_KEY = (_real_key(os.getenv("GOOGLE_API_KEY")) or _real_key(os.getenv("GEMINI_API_KEY"))
+                  or _colab_secret("GOOGLE_API_KEY") or _colab_secret("GEMINI_API_KEY"))
+GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"   # Google's OpenAI-compatible API
+_forced = os.getenv("LLM_PROVIDER", "").strip().lower()
+LLM_PROVIDER = _forced if _forced in ("openrouter", "google") else ("google" if GOOGLE_API_KEY and not OPENROUTER_API_KEY
+                                                                     else "openrouter")
+# Same model on both: "google/gemma-4-31b-it" on OpenRouter is "gemma-4-31b-it" on Google.
+_model = os.getenv("GEMMA_MODEL", "").strip() or "google/gemma-4-31b-it"
+GEMMA_MODEL = _model.removeprefix("google/") if LLM_PROVIDER == "google" else _model
 DEMO_OFFLINE = os.getenv("DEMO_OFFLINE", "0") == "1"   # replay cached responses only
 # Pin inference providers: different OpenRouter hosts (and quantisations) give different outputs for the same
 # seed, and some do not enforce JSON schemas. Pinning keeps runs repeatable. Both serve fp8 weights and gave
@@ -154,8 +209,8 @@ EXPORT_DIR = BASE_DIR / "exports"
 
 
 def api_key_present() -> bool:
-    """True when a real OpenRouter key has been configured."""
-    return bool(OPENROUTER_API_KEY) and OPENROUTER_API_KEY != "YOUR_OPENROUTER_API_KEY_HERE"
+    """True when a real key for the selected provider (OpenRouter or Google) has been configured."""
+    return bool(GOOGLE_API_KEY if LLM_PROVIDER == "google" else OPENROUTER_API_KEY)
 
 
 # =============================================================================
@@ -1107,12 +1162,15 @@ def template_question(f: Finding, period: str) -> str:
 
 
 # =============================================================================
-# §5  GEMMA CLIENT (OpenRouter) WITH CACHE, SCHEMA VALIDATION, RETRY, FALLBACK
+# §5  GEMMA CLIENT (OpenRouter or Google) WITH CACHE, SCHEMA VALIDATION, RETRY, FALLBACK
 # =============================================================================
 # Every Gemma call goes through GemmaClient.complete. A strict JSON schema built from a Pydantic model
 # constrains the output; the response is cached on disk under a hash of (model, prompt version, messages,
 # schema); invalid JSON is retried, and a known truncation pattern is repaired. Callers always get
 # (parsed result or None, trace) and must handle None with a deterministic fallback.
+# Provider: OpenRouter (pinned hosts, provider-enforced schema) or Google AI Studio (same OpenAI-style
+# request; on a 400 refusal it falls back once to "prompt JSON", see GemmaClient._request). The agents
+# above this client never know which provider answered.
 
 def strict_schema(model: type[BaseModel]) -> dict:
     """Pydantic JSON schema made 'strict': no extra keys, every property required."""
@@ -1214,18 +1272,24 @@ class LLMTrace(BaseModel):
 
 
 class GemmaClient:
-    """Thin wrapper around OpenRouter's OpenAI-compatible API.
+    """Thin wrapper around an OpenAI-compatible API: OpenRouter (default) or Google AI Studio.
     Every call is schema-constrained, cached on disk and validated with Pydantic."""
 
     def __init__(self, offline: bool = DEMO_OFFLINE):
         """Without an API key, or with DEMO_OFFLINE=1, the client only replays cached responses."""
         self.offline = offline or not api_key_present()
+        self.provider = LLM_PROVIDER
         self.model = GEMMA_MODEL
+        # Google's OpenAI layer may reject JSON-schema output or a system message for Gemma. After the first
+        # such refusal the client switches to "prompt JSON": the schema goes into the prompt, and the same
+        # Pydantic validation + retry decides whether the answer is usable.
+        self.prompt_json = False
         self._client = None
         if not self.offline:
             from openai import OpenAI
-            self._client = OpenAI(base_url=OPENROUTER_BASE_URL, api_key=OPENROUTER_API_KEY, timeout=90,
-                                  max_retries=1)
+            base_url, key = ((GOOGLE_BASE_URL, GOOGLE_API_KEY) if self.provider == "google"
+                             else (OPENROUTER_BASE_URL, OPENROUTER_API_KEY))
+            self._client = OpenAI(base_url=base_url, api_key=key, timeout=90, max_retries=1)
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         # Optional UI hook: called with the partial text of the streamed field (set by the Streamlit UI only).
         self.on_text: Optional[Callable[[str], None]] = None
@@ -1236,6 +1300,26 @@ class GemmaClient:
         if not api_key_present():
             return "no API key · cache only"
         return "offline · cache only" if self.offline else "live"
+
+    def _request(self, messages: list[dict], schema: dict, schema_name: str, max_tokens: int) -> dict:
+        """Provider-specific arguments for one streamed chat completion."""
+        args: dict[str, Any] = {"model": self.model, "temperature": 0, "top_p": 1, "max_tokens": max_tokens,
+                                "stream": True}
+        if self.prompt_json:   # Google fallback: no system role, no response_format; the schema is in the prompt
+            system, user = messages[0]["content"], messages[1]["content"]
+            merged = (f"{system}\n\nReturn ONLY one JSON object (no prose, no code fences) that matches this "
+                      f"JSON schema:\n{json.dumps(schema)}\n\n---\n\n{user}")
+            args["messages"] = [{"role": "user", "content": merged}] + messages[2:]
+            return args
+        args["messages"] = messages
+        args["seed"] = SEED
+        args["response_format"] = {"type": "json_schema",
+                                   "json_schema": {"name": schema_name, "strict": True, "schema": schema}}
+        if self.provider == "openrouter":
+            args["extra_body"] = {"provider": {"order": GEMMA_PROVIDERS, "allow_fallbacks": False,
+                                               "require_parameters": True},
+                                  "reasoning": {"enabled": False}}
+        return args
 
     def complete(self, agent: str, version: str, system: str, user: str, schema_model: type[BaseModel],
                  max_tokens: int = 1500, use_cache: bool = True,
@@ -1270,14 +1354,7 @@ class GemmaClient:
             trace.attempts = attempt + 1
             try:
                 stream = self._client.chat.completions.create(
-                    model=self.model, messages=messages, temperature=0, top_p=1, seed=SEED,
-                    max_tokens=max_tokens, stream=True,
-                    response_format={"type": "json_schema",
-                                     "json_schema": {"name": schema_model.__name__, "strict": True, "schema": schema}},
-                    extra_body={"provider": {"order": GEMMA_PROVIDERS, "allow_fallbacks": False,
-                                             "require_parameters": True},
-                                "reasoning": {"enabled": False}},
-                )
+                    **self._request(messages, schema, schema_model.__name__, max_tokens))
                 buf, shown = "", ""
                 for chunk in stream:
                     if not chunk.choices:
@@ -1293,6 +1370,9 @@ class GemmaClient:
                             self.on_text(part)
                 content = buf.strip()
                 content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content)
+                if self.prompt_json and "{" in content:   # no schema enforcement: drop any text around the JSON
+                    start, end = content.index("{"), content.rfind("}")
+                    content = content[start:end + 1] if end > start else content[start:]
                 try:
                     parsed = schema_model.model_validate_json(content)
                 except ValidationError:
@@ -1315,6 +1395,12 @@ class GemmaClient:
                                                  "matching the schema."}]
             except Exception as e:  # network / provider errors
                 trace.error = type(e).__name__ + ": " + str(e)[:160]
+                if (self.provider == "google" and not self.prompt_json
+                        and getattr(e, "status_code", None) == 400):
+                    # Google refused JSON-schema output or the system role for this model: switch to prompt
+                    # JSON for this and every later call (Pydantic still validates every answer).
+                    self.prompt_json = True
+                    continue
                 time.sleep(1.5 * (attempt + 1))
         trace.seconds = time.time() - t0
         return None, trace
@@ -3195,9 +3281,9 @@ def evaluate_agent(fresh: bool = False, runs: int = 5) -> None:
     """Run the real Gemma extractor on the 3 sample suppliers and score findings vs gold labels."""
     llm = GemmaClient()
     if llm.offline and not any(CACHE_DIR.glob("extractor_*.json")):
-        print("No API key and no cached responses. Add OPENROUTER_API_KEY to .env first.")
+        print("No API key and no cached responses. Add OPENROUTER_API_KEY or GOOGLE_API_KEY to .env first.")
         return
-    print(f"Model: {llm.model} ({llm.mode})\n")
+    print(f"Model: {llm.model} via {llm.provider} ({llm.mode})\n")
     tp_all = fp_all = fn_all = 0
     snapshots = []
     ABLATION.clear()
@@ -4378,7 +4464,7 @@ def ui_supplier_overview(orch: Orchestrator, case: Case) -> None:
         html(card_head("Documents", "PDF, Word, Excel, CSV, text, or scans and photos (read with OCR). Each value keeps a link to its source page.",
                        badge(f"{len(case.docs)} read", "zinc") if case.docs else ""))
         if not api_key_present() and not DEMO_OFFLINE and os.getenv("DEMO_FIXTURE") != "1":
-            st.warning("Gemma is not configured. Add OPENROUTER_API_KEY to .env to read documents.", icon="⚠️")
+            st.warning("Gemma is not configured. Add OPENROUTER_API_KEY or GOOGLE_API_KEY to .env to read documents.", icon="⚠️")
         files = st.file_uploader("Upload documents", accept_multiple_files=True, label_visibility="collapsed",
                                  type=["pdf", "docx", "xlsx", "csv", "txt", "md", "png", "jpg", "jpeg"], key=f"upl_{ss.upl_key}")
         if files:
